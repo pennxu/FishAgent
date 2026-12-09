@@ -9,6 +9,7 @@ import type {
   AccountStatus,
 } from './types';
 import type { QrLoginSessionVM, QrLoginStatus } from './qr-login/model';
+import { safeRandomUUID } from "../../shared/random-id";
 
 export interface AccountsApiTransport {
   get<T>(path: string): Promise<T>;
@@ -144,7 +145,7 @@ function queryString(filters: AccountListFilters = {}): string {
 }
 
 export function createAccountsApi(transport: AccountsApiTransport): AccountsApi {
-  const presenterId=crypto.randomUUID();
+  const presenterId=safeRandomUUID();
   return {
     async list(filters) { return toCanonicalPage(unwrapEnvelope(await transport.get<CanonicalAccountsPayload | ApiEnvelope<CanonicalAccountsPayload>>(`/api/v1/accounts${queryString(filters)}`))); },
     async listRiskNotifications() { const result = unwrapEnvelope(await transport.get<{ items: Array<{ id: string; accountId: string; eventType: 'verification_required' | 'verification_cleared'; createdAt: string }> } | ApiEnvelope<{ items: Array<{ id: string; accountId: string; eventType: 'verification_required' | 'verification_cleared'; createdAt: string }> }>>('/api/v1/accounts/risk-notifications')); return result.items; },
@@ -159,18 +160,18 @@ export function createAccountsApi(transport: AccountsApiTransport): AccountsApi 
     async cancelQrSession(accountId, qrSessionId) { const post = requirePost(transport); const path = accountId ? `/api/v1/accounts/${encodeURIComponent(accountId)}/login-sessions/${encodeURIComponent(qrSessionId)}/cancel` : `/api/v1/auth/qr-sessions/${encodeURIComponent(qrSessionId)}/cancel`; await post(path, {}, { headers: { 'Idempotency-Key': `qr-login-cancel-${accountId ?? 'onboarding'}-${qrSessionId}-${Date.now()}` } }); },
     async loginWithCookie(input) { const post = requirePost(transport); const payload = unwrapEnvelope(await post<{ account: CanonicalAccountResponse } | ApiEnvelope<{ account: CanonicalAccountResponse }>>('/api/v1/auth/cookie-login', input, { headers: { 'Idempotency-Key': `cookie-login-${Date.now()}` } })); return toAccountVM(payload.account); },
     async createPasswordSession(input) {
-      const payload = unwrapEnvelope(await requirePost(transport)<{ session: PasswordLoginSessionVM }>('/api/v1/accounts/password-login', input, { headers: { 'Idempotency-Key': crypto.randomUUID() } }));
+      const payload = unwrapEnvelope(await requirePost(transport)<{ session: PasswordLoginSessionVM }>('/api/v1/accounts/password-login', input, { headers: { 'Idempotency-Key': safeRandomUUID() } }));
       return payload.session;
     },
     async getPasswordSession(id) {
       const payload = unwrapEnvelope(await transport.get<{ session: PasswordLoginSessionVM & { account?: CanonicalAccountResponse } }>(`/api/v1/accounts/password-login/${encodeURIComponent(id)}?presenterId=${presenterId}`));
       return { ...payload.session, account: payload.session.account ? toAccountVM(payload.session.account) : undefined };
     },
-    async cancelPasswordSession(id) { await requirePost(transport)(`/api/v1/accounts/password-login/${encodeURIComponent(id)}/cancel`, {}, { headers: { 'Idempotency-Key': crypto.randomUUID() } }); },
+    async cancelPasswordSession(id) { await requirePost(transport)(`/api/v1/accounts/password-login/${encodeURIComponent(id)}/cancel`, {}, { headers: { 'Idempotency-Key': safeRandomUUID() } }); },
     async getPendingPasswordSession(){return unwrapEnvelope(await transport.get<{session:PasswordLoginSessionVM|null}>(`/api/v1/accounts/password-login/pending?presenterId=${presenterId}`)).session;},
     async getSavedPasswordInfo(accountId){return unwrapEnvelope(await transport.get<{available:boolean;loginId?:string}>(`/api/v1/accounts/${encodeURIComponent(accountId)}/password-login/saved`));},
-    async retrySavedPassword(accountId,loginId){return unwrapEnvelope(await requirePost(transport)<{session:PasswordLoginSessionVM}>(`/api/v1/accounts/${encodeURIComponent(accountId)}/password-login/retry`,{presenterId,loginId},{headers:{'Idempotency-Key':crypto.randomUUID()}})).session;},
-    async submitPasswordVerification(id,input){await requirePost(transport)(`/api/v1/accounts/password-login/${encodeURIComponent(id)}/verification`,{...input,presenterId},{headers:{'Idempotency-Key':crypto.randomUUID()}});},
+    async retrySavedPassword(accountId,loginId){return unwrapEnvelope(await requirePost(transport)<{session:PasswordLoginSessionVM}>(`/api/v1/accounts/${encodeURIComponent(accountId)}/password-login/retry`,{presenterId,loginId},{headers:{'Idempotency-Key':safeRandomUUID()}})).session;},
+    async submitPasswordVerification(id,input){await requirePost(transport)(`/api/v1/accounts/password-login/${encodeURIComponent(id)}/verification`,{...input,presenterId},{headers:{'Idempotency-Key':safeRandomUUID()}});},
   };
 }
 

@@ -7,6 +7,7 @@ import { InviteRenewModal } from './InviteRenewModal';
 import { InviteDeleteModal } from './InviteDeleteModal';
 import { InviteTable, type InvitePending } from './InviteTable';
 import './invite-panel.css';
+import { safeRandomUUID } from "../../../shared/random-id";
 
 export function InvitePanel({ api }: { api: InviteApi }) {
   const [items, setItems] = useState<InviteVM[]>([]);
@@ -68,7 +69,7 @@ export function InvitePanel({ api }: { api: InviteApi }) {
     if (!Number.isInteger(days) || days < 1 || days > 30) { setCreationError('有效期需为 1-30 天的整数'); return; }
     setCreationError(null);
     await perform({ id: '', action: 'create' }, async () => {
-      const { invite } = await api.create({ requestKey: `invite-${crypto.randomUUID()}`, days });
+      const { invite } = await api.create({ requestKey: `invite-${safeRandomUUID()}`, days });
       setNewIds(current => new Set(current).add(invite.id));
       setItems(current => [invite, ...current]);
       feedback('邀请码已生成', 'success');

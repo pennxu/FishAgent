@@ -220,7 +220,7 @@ export function renderAuthenticatedPage({ adminRole, page, accountsApi, products
     case 'messages':
       return <MessagesPage api={messagesApi} />;
     case 'workspace':
-      return <WorkspacePage api={workspaceApi} />;
+      return <WorkspacePage api={workspaceApi} onNavigate={onNavigate} />;
     case 'orders':
       return <OrdersPage api={ordersApi} />;
     case 'settings':

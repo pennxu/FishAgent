@@ -2,6 +2,7 @@ import { AccountContextState } from '../../../app/AccountContextState';
 import { Form } from '../../../shared/ui/Form';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useAccountContext } from '../../../app/account-context';
+import type { PageKey } from '../../../app/navigation';
 import { isWorkspaceRunActive, isWorkspaceRunReconnectable, useWorkspaceController } from '../controller';
 import { buildWorkspaceMessages } from '../messages';
 import { extractLatestWorkspacePlan } from '../plan';
@@ -16,7 +17,7 @@ import { buildWorkspaceActivityItems, isLowSignalSummary, isMeaningfulToolDetail
 import { WorkspacePlanCard } from './WorkspacePlanCard';
 import './workspace.css';
 
-export interface WorkspacePageProps { api: WorkspaceApi; }
+export interface WorkspacePageProps { api: WorkspaceApi; onNavigate?: (page: PageKey) => void; }
 const terminalStatuses = new Set<WorkspaceRunStatus>(['succeeded', 'partially_succeeded', 'failed', 'cancelled', 'expired']);
 const COMPOSER_MIN_HEIGHT = 48;
 const COMPOSER_MAX_HEIGHT = 120;
@@ -54,7 +55,7 @@ export function shouldUseWorkspaceDraftMode(draftMode: boolean, phase: Workspace
   return draftMode || (phase === 'empty' && sessionCount === 0 && !search.trim());
 }
 
-export function WorkspacePage({ api }: WorkspacePageProps) {
+export function WorkspacePage({ api, onNavigate }: WorkspacePageProps) {
   const { currentAccountId, currentAccount, accountsLoading, accountsError } = useAccountContext();
   const controller = useWorkspaceController({ api, accountId: currentAccountId });
   const { state, search, markSessionViewed } = controller;
@@ -189,7 +190,7 @@ export function WorkspacePage({ api }: WorkspacePageProps) {
               </Form>{attachmentPreviewUrl && <div className="workspace-image-lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={() => setAttachmentPreviewUrl(null)}><div className="workspace-lightbox-content" onClick={(event) => event.stopPropagation()}><button className="workspace-lightbox-close" type="button" aria-label="关闭图片预览" onClick={() => setAttachmentPreviewUrl(null)}>×</button><img src={attachmentPreviewUrl} alt="待发送图片大图预览" /></div></div>}</section>
             </div>
           </div>
-          <nav className="workspace-mobile-nav" aria-label="移动端导航"><button type="button">⌂<span>首页</span></button><button className="active" type="button">▣<span>Workspace</span></button><button type="button">✉<span>消息</span></button><button type="button">⚙<span>设置</span></button></nav>
+          <nav className="workspace-mobile-nav" aria-label="移动端导航"><button type="button" onClick={() => onNavigate?.("dashboard")}>⌂<span>首页</span></button><button className="active" type="button" onClick={() => onNavigate?.("workspace")}>▣<span>Workspace</span></button><button type="button" onClick={() => onNavigate?.("messages")}>✉<span>消息</span></button><button type="button" onClick={() => onNavigate?.("settings")}>⚙<span>设置</span></button></nav>
         </div>}
     {deleteTarget && <WorkspaceDeleteSessionModal session={deleteTarget} submitting={state.submitting} onClose={() => { if (!state.submitting) setDeleteTarget(null); }} onConfirm={() => { void controller.deleteSession(deleteTarget.id).then((result) => { if (result) setDeleteTarget(null); }); }} />}
   </section>;
