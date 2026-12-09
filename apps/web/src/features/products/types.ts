@@ -86,6 +86,7 @@ export interface ProductPublishImageMeta {
   name: string;
   mimeType: string;
   size?: number;
+  dataUrl?: string;
 }
 
 export interface ProductPublishMeta {

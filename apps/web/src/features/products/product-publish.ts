@@ -125,7 +125,7 @@ export function createInitialProductPublishValues(accountId?: string, product?: 
     postageMode: normalizePostageMode(meta.postageMode),
     postageYuan: formatYuan(meta.postageMinor),
     location: meta.location ?? '',
-    attachments: [],
+    attachments: (meta.images ?? []).filter((image) => typeof image.dataUrl === 'string' && image.dataUrl.startsWith('data:')).map((image, index) => ({ ...image, id: `restored-${index}-${image.name}`, url: image.dataUrl as string })),
   };
 }
 

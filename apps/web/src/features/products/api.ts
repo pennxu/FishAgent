@@ -396,6 +396,18 @@ function toProductKnowledgeBaseAction(payload: ProductKnowledgeBaseActionPayload
   };
 }
 
+
+function fileFromDataUrl(attachment: PublishAttachment): File | undefined {
+  if (!attachment.dataUrl) return undefined;
+  const comma = attachment.dataUrl.indexOf(',');
+  if (comma < 0) return undefined;
+  const mime = attachment.dataUrl.slice(5, comma).split(';')[0] || attachment.mimeType || 'image/jpeg';
+  const binary = atob(attachment.dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new File([bytes], attachment.name || 'image.jpg', { type: mime });
+}
+
 export function createProductsApi(transport: ProductsApiTransport): ProductsApi {
   return {
     async list(filters = {}) {
@@ -483,7 +495,7 @@ export function createProductsApi(transport: ProductsApiTransport): ProductsApi 
         form.set('location', JSON.stringify(input.location));
       }
       form.set('specOverrides', input.specOverrides?.length ? JSON.stringify(input.specOverrides) : '');
-      for (const attachment of input.attachments) if (attachment.file) form.append('images', attachment.file, attachment.file.name);
+      for (const attachment of input.attachments) { const file = attachment.file ?? fileFromDataUrl(attachment); if (file) form.append('images', file, file.name); }
       const payload = await post<ProductPublishResultPayload | ApiEnvelope<ProductPublishResultPayload>>('/api/v1/products/publish', form, { headers: { 'Idempotency-Key': options.idempotencyKey ?? idempotencyKey('product-publish') } });
       const result = unwrapEnvelope(payload);
       return { ...result, product: toProductVM(result.product) };
@@ -494,7 +506,7 @@ export function createProductsApi(transport: ProductsApiTransport): ProductsApi 
       form.set('accountId', input.accountId);
       form.set('title', input.title);
       form.set('description', input.description);
-      for (const attachment of input.attachments) if (attachment.file) form.append('images', attachment.file, attachment.file.name);
+      for (const attachment of input.attachments) { const file = attachment.file ?? fileFromDataUrl(attachment); if (file) form.append('images', file, file.name); }
       const payload = await post<ProductPublishPreviewPayload | ApiEnvelope<ProductPublishPreviewPayload>>('/api/v1/products/publish/preview', form, { headers: { 'Idempotency-Key': options.idempotencyKey ?? idempotencyKey('product-publish-preview') } });
       return unwrapEnvelope(payload);
     },

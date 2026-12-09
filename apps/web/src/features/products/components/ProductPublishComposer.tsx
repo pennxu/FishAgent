@@ -9,6 +9,29 @@ function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `publish-image-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+
+async function readImageDataUrl(file: File): Promise<string | undefined> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } catch {
+    return await new Promise<string | undefined>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+      reader.onerror = () => resolve(undefined);
+      reader.readAsDataURL(file);
+    });
+  }
+}
+
 export function ProductPublishComposer({ description, attachments, invalid, errorId, disabled, optimizing, onDescriptionChange, onAttachmentsChange, onOptimize }: {
   description: string;
   invalid?: boolean;
@@ -37,7 +60,12 @@ export function ProductPublishComposer({ description, attachments, invalid, erro
       const key = fileIdentityKey(file);
       if (known.has(key)) continue;
       known.add(key);
-      next.push({ id: createId(), file, url: URL.createObjectURL(file), name: file.name, mimeType: file.type, size: file.size });
+      const attachment: PublishAttachment = { id: createId(), file, url: URL.createObjectURL(file), name: file.name, mimeType: file.type, size: file.size };
+      next.push(attachment);
+      void readImageDataUrl(file).then((dataUrl) => {
+        if (!dataUrl) return;
+        onAttachmentsChange(attachmentsRef.current.map((item) => item.id === attachment.id ? { ...item, dataUrl } : item));
+      });
     }
     onAttachmentsChange(next);
   }
