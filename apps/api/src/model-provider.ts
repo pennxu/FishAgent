@@ -90,6 +90,11 @@ export function resolveModelsEndpoint(baseUrl: string, modelsPath?: string): str
     return new URL(normalizedPath.replace(/^\/+/, ''), `${baseUrl}/`).toString();
   }
   if (baseUrl.endsWith('/models')) return baseUrl;
+  // Full endpoint base URLs (e.g. zhipu coding `.../v4/chat/completions`) must
+  // not get `/models` appended behind the chat path; mirror the runtime probe
+  // endpoint derivation by stripping the known wire suffixes first.
+  if (baseUrl.endsWith('/chat/completions')) return `${baseUrl.slice(0, -'/chat/completions'.length)}/models`;
+  if (baseUrl.endsWith('/responses')) return `${baseUrl.slice(0, -'/responses'.length)}/models`;
   return `${baseUrl}/models`;
 }
 

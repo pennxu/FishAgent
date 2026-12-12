@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ProductPublishComposer } from './components/ProductPublishComposer';
 import { ProductPublishForm } from './components/ProductPublishForm';
-import { inferProductCategory, inferProductSpecs, serializeAttachments, shouldPreviewOfficialSpecifications } from './product-publish';
+import { createInitialProductPublishValues, inferProductCategory, inferProductSpecs, publishConfirmationCopy, publishTitleError, serializeAttachments, shouldPreviewOfficialSpecifications } from './product-publish';
 import { toDraftInput, validateProductForm } from './validation';
 
 describe('product publish form contract', () => {
@@ -14,6 +14,8 @@ describe('product publish form contract', () => {
 
   it('serializes publish metadata while keeping preview URLs out of the API payload', () => {
     expect(serializeAttachments([{ id: 'image-1', url: 'blob:image-1', name: 'one.png', mimeType: 'image/png', size: 12 }])).toEqual([{ name: 'one.png', mimeType: 'image/png', size: 12 }]);
+    // 重新上架场景：CDN URL 附件必须保留 url，否则保存草稿后图片丢失。
+    expect(serializeAttachments([{ id: 'image-2', url: 'https://img.alicdn.com/imgextra/a.jpg', name: 'a.jpg', mimeType: 'image/jpeg', size: 12 }])).toEqual([{ name: 'a.jpg', mimeType: 'image/jpeg', size: 12, url: 'https://img.alicdn.com/imgextra/a.jpg' }]);
   });
 
   it('maps yuan inputs to minor units and validates logistics fields', () => {
@@ -94,3 +96,70 @@ describe('product publish form contract', () => {
   });
 });
 
+describe('restored draft images', () => {
+  const draftProduct = {
+    id: 'product-1', accountId: 'account-1', title: '中文系语文全套', description: '全套视频与课件',
+    attributesJson: { publish: { postageMode: 'free', images: [
+      { name: '0.jpg', mimeType: 'image/jpeg', size: 100, dataUrl: 'data:image/jpeg;base64,AAAA' },
+      { name: '1.jpg', mimeType: 'image/jpeg', size: 100, dataUrl: 'data:image/jpeg;base64,BBBB' },
+    ] } },
+    configVersion: 1, status: 'draft', createdAt: '2026-12-10T00:00:00.000Z', updatedAt: '2026-12-10T00:00:00.000Z', skuCount: 0, assetCount: 0,
+  } as never;
+
+  it('restores system-published CDN imageUrls as attachments so republish keeps images', () => {
+    const publishedProduct = {
+      id: 'product-9', accountId: 'account-1', title: '中文系五匪子语文全套', description: '全套视频课件',
+      attributesJson: { publish: { postageMode: 'free', imageUrls: ['https://img.alicdn.com/imgextra/a.jpg', 'https://img.alicdn.com/imgextra/b.jpg'] } },
+      configVersion: 2, status: 'published', createdAt: '2026-12-10T00:00:00.000Z', updatedAt: '2026-12-10T00:00:00.000Z', skuCount: 0, assetCount: 2,
+    } as never;
+    const values = createInitialProductPublishValues('account-1', publishedProduct);
+    expect(values.attachments).toHaveLength(2);
+    expect(values.attachments[0]?.url).toBe('https://img.alicdn.com/imgextra/a.jpg');
+    expect(values.attachments[0]?.file).toBeUndefined();
+    const publishReady = { accountId: values.accountId, title: values.title, description: values.description, attachments: values.attachments };
+    expect(shouldPreviewOfficialSpecifications(publishReady)).toBe(true);
+    expect(values.attachments.filter((attachment) => Boolean(attachment.file || (typeof attachment.url === 'string' && /^https?:\/\//i.test(attachment.url)))).length).toBe(2);
+  });
+
+  it('materialize files from restored dataUrls so publish validation and official preview trigger', () => {
+    const values = createInitialProductPublishValues('account-1', draftProduct);
+    expect(values.attachments).toHaveLength(2);
+    expect(values.attachments[0]?.file).toBeInstanceOf(File);
+    expect(values.attachments[0]?.file?.name).toBe('0.jpg');
+    expect(values.attachments[0]?.file?.type).toBe('image/jpeg');
+    const publishReady = { accountId: values.accountId, title: '中文系语文全套', description: '全套视频与课件', attachments: values.attachments };
+    expect(shouldPreviewOfficialSpecifications(publishReady)).toBe(true);
+    expect(values.attachments.filter((attachment) => Boolean(attachment.file || attachment.dataUrl)).length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('publish title limit', () => {
+  it('rejects titles beyond the xianyu 30-char limit with the current count', () => {
+    expect(publishTitleError('二十九个字二十九个字二十九个字二十九个字二九')).toBeUndefined();
+    const long = '中文系五匪子语文最新全套｜初高中合集 视频配套课件讲义齐全超长标题';
+    const error = publishTitleError(long);
+    expect(error).toContain('30 个字');
+    expect(error).toContain(`当前 ${Array.from(long.trim()).length} 个字`);
+    expect(publishTitleError('二十九个字二十九个字二十九个字二十九个字二九')).toBeUndefined();
+  });
+});
+
+describe('publish confirmation copy', () => {
+  it('tells a linked product owner that the existing xianyu item is updated, not duplicated', () => {
+    const copy = publishConfirmationCopy('1108222508817', { priceYuan: '0.01', location: '南京' });
+    expect(copy.title).toBe('确认更新闲鱼原商品？');
+    expect(copy.body).toContain('1108222508817');
+    expect(copy.body).toContain('商品 ID 不变，不会在闲鱼上新建商品');
+    expect(copy.body).toContain('价格 ¥0.01');
+    expect(copy.confirm).toBe('确认更新原商品');
+  });
+
+  it('keeps the new-listing wording for products that are not linked to a xianyu item', () => {
+    const copy = publishConfirmationCopy('', { priceYuan: '', location: '  ' });
+    expect(copy.title).toBe('确认发布到闲鱼？');
+    expect(copy.body).toContain('发布 1 个商品');
+    expect(copy.body).not.toContain('不会在闲鱼上新建商品');
+    expect(copy.body).toContain('所在地 未设置');
+    expect(copy.confirm).toBe('确认发布');
+  });
+});

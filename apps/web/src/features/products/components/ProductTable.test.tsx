@@ -44,7 +44,11 @@ describe('ProductTable', () => {
 
     expect(html.indexOf('data-testid="product-detail-product-1"')).toBeLessThan(html.indexOf('data-testid="product-knowledge-base-product-1"'));
     expect(html.indexOf('data-testid="product-knowledge-base-product-1"')).toBeLessThan(html.indexOf('data-testid="product-automation-product-1"'));
-    expect(readFileSync(fileURLToPath(new URL('./products.css', import.meta.url)), 'utf8')).toContain('.products-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px;');
+    const productsCss = () => readFileSync(fileURLToPath(new URL('./products.css', import.meta.url)), 'utf8');
+    expect(productsCss()).toContain('.products-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px;');
+    // 操作列加宽 + 按钮紧凑化，保证 详情/知识库/自动化/发布/删除 五个操作单行排开。
+    expect(productsCss()).toContain('1.1fr 268px');
+    expect(productsCss()).toContain('.products-row-actions .btn-small { min-width: 40px; padding: 5px 7px; }');
   });
 
   it('shows a scoped knowledge-base action and uses a dash for empty content', () => {

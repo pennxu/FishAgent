@@ -91,3 +91,12 @@
   .settings-tabs button:last-child{border-right:0}
   .settings-tabs button.active{background:var(--soft-blue-bg);box-shadow:inset 3px 0 0 var(--link)}
 }
+
+/* 环境变量兜底配置卡：说明 .env 模型在未保存账号配置时的兜底作用。 */
+.openai-env-fallback { display: grid; gap: 10px; margin-top: 12px; padding: 12px 14px; border: 1px dashed rgba(36, 90, 141, .35); border-radius: 10px; background: rgba(36, 90, 141, .05); }
+.openai-env-fallback-copy strong { display: block; margin-bottom: 4px; color: var(--text); font-size: 12px; }
+.openai-env-fallback-copy p { margin: 0; color: var(--sub); font-size: 11px; line-height: 1.6; }
+.openai-env-fallback-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; }
+.openai-env-fallback-meta div { display: grid; gap: 2px; }
+.openai-env-fallback-meta dt { color: var(--sub); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.openai-env-fallback-meta dd { margin: 0; color: var(--text); font-size: 12px; font-weight: 600; word-break: break-all; }

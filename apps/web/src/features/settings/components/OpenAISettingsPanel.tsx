@@ -256,6 +256,7 @@ export function OpenAISettingsPanel(props: { accountId: string; accountName?: st
           </div></div>
 
         </section>
+        {runtime?.env_fallback && <OpenAIEnvFallbackCard fallback={runtime.env_fallback} />}
         <div className="two-grid nested openai-config-grid">
           {(['primary', 'backup'] as const).map((role) => <OpenAIConfigCard key={role} form={forms[role]} role={role} busy={busyRole === role} testing={testRole === role} error={testError[role]} providerModels={forms[role].id ? modelOptions[role] : localModels[role]} providerPhase={forms[role].id ? modelPhase[role] : modelPhase[role]} onChange={(patch) => update(role, patch)} onTest={() => void test(forms[role])} onSave={() => void save(forms[role])} onLoadModels={() => void loadModels(forms[role])} />)}
         </div>
@@ -264,6 +265,22 @@ export function OpenAISettingsPanel(props: { accountId: string; accountName?: st
     </article>
     {configured.length === 0 && props.accountId && controller.state.phase === 'empty' && <div className="settings-state empty"><strong>尚未配置主/备模型</strong><span>分别填写两张配置卡并点击测试连通性、保存。</span></div>}
   </div>;
+}
+
+export function OpenAIEnvFallbackCard({ fallback }: { fallback: { provider: string; base_url: string; model: string; wire_api: string; api_key_hint: string } }) {
+  return <section className="openai-env-fallback" data-openai-env-fallback role="note">
+    <div className="openai-env-fallback-copy">
+      <strong>环境变量兜底配置（全局）</strong>
+      <p>来自服务器 .env 的 API_KEY / BASE_URL / MODEL。当前账号没有保存主/备配置时，工作空间与自动回复默认使用它；保存下方配置后会按账号覆盖。</p>
+    </div>
+    <dl className="openai-env-fallback-meta">
+      <div><dt>Provider</dt><dd>{fallback.provider}</dd></div>
+      <div><dt>模型</dt><dd>{fallback.model}</dd></div>
+      <div><dt>Base URL</dt><dd>{fallback.base_url}</dd></div>
+      <div><dt>协议</dt><dd>{fallback.wire_api}</dd></div>
+      <div><dt>API Key</dt><dd>{fallback.api_key_hint}</dd></div>
+    </dl>
+  </section>;
 }
 
 function OpenAIConfigCard(props: { form: ConfigForm; role: OpenAIConfigRole; busy: boolean; testing: boolean; error: string | null; providerModels: OpenAIModelOption[]; providerPhase: ModelLoadPhase; onChange: (patch: Partial<ConfigForm>) => void; onTest: () => void; onSave: () => void; onLoadModels: () => void }) {

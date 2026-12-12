@@ -17,7 +17,7 @@ export function CouponBatchTable({ batches, selectedIds, page, pageSize, total, 
   return <div className="coupons-table-region">
     <div className="coupons-table-scroll">
       <div className="coupons-table" role="table" aria-label="卡券列表" data-coupons-table>
-        <div className="coupons-row coupons-head" role="row"><button type="button" className="coupons-check" aria-label={allSelected ? '取消全选' : '全选当前页'} onClick={onSelectAll}>{allSelected ? '☑' : '□'}</button><span>ID</span><span>名称</span><span>类型</span><span>内容预览</span><span>备注信息</span><span>发货设置</span><span>状态</span><span>{sortButton('createdAt', '时间')}</span><span>操作</span></div>
+        <div className="coupons-row coupons-head" role="row"><button type="button" className="coupons-check" aria-label={allSelected ? '取消全选' : '全选当前页'} onClick={onSelectAll}>{allSelected ? '☑' : '□'}</button><span>ID</span><span>名称</span><span>类型</span><span>内容预览</span><span>状态 / 发货</span><span>{sortButton('createdAt', '时间')}</span><span>操作</span></div>
         {batches.map((batch) => {
           const metadata = batch.metadata;
           const previewText = getPreviewText(batch);
@@ -26,15 +26,13 @@ export function CouponBatchTable({ batches, selectedIds, page, pageSize, total, 
           return <div className={`coupons-row${selectedIds.has(batch.batchId) ? ' selected' : ''}`} role="row" key={batch.batchId} data-batch-id={batch.batchId}>
             <button type="button" className="coupons-check" aria-label={`选择 ${batch.label}`} onClick={() => onSelect(batch.batchId)}>{selectedIds.has(batch.batchId) ? '☑' : '□'}</button>
             <span className="coupons-muted coupons-row-number">{batch.batchId}</span>
-            <div className="coupons-title"><strong title={batch.label || '未命名卡券'}>{batch.label || '未命名卡券'}</strong></div>
+            <div className="coupons-title"><strong title={batch.label || '未命名卡券'}>{batch.label || '未命名卡券'}</strong>{metadata?.description ? <small className="coupons-title-remark" title={metadata.description}>{metadata.description}</small> : null}</div>
             <span><b className="coupons-type">{typeLabels[batch.purpose]}</b></span>
             {previewImages.length > 0
               ? <span className="coupons-preview-cell coupons-preview-images" title="点击图片查看大图">{previewImages.map((url, index) => <button className="coupons-preview-thumb" key={`${url}-${index}`} type="button" aria-label={`查看${batch.label || '卡券'}图片${index + 1}`} onClick={() => setPreviewImageUrl(url)}><img src={url} alt={`${batch.label || '卡券'}预览${index + 1}`} /></button>)}</span>
               : <span className="coupons-preview-cell" title={previewText}>{previewText}</span>}
-            <span className="coupons-note" title={metadata?.description || undefined}>{metadata?.description || '—'}</span>
-            <span className="coupons-delivery-setting">自动发货<small>延时 {metadata?.delaySeconds ?? 0} 秒</small></span>
-            <span className="coupons-status-cell"><button className={`coupon-status-switch${batch.status === 'active' ? ' on' : ''}`} type="button" role="switch" aria-checked={batch.status === 'active'} aria-label={`${batch.label || '未命名卡券'}${batch.status === 'active' ? '已启用' : '未启用'}`} disabled={batch.status === 'voided' || batch.status === 'closed' || togglingBatchId === batch.batchId} onClick={() => onToggle(batch)}><span aria-hidden="true" /><em>{batch.status === 'active' ? '启用' : '未启用'}</em></button></span>
-            <time className="coupons-muted">创建 {formatDate(batch.createdAt)}<br />更新 {formatDate(batch.updatedAt)}</time>
+            <span className="coupons-status-cell"><button className={`coupon-status-switch${batch.status === 'active' ? ' on' : ''}`} type="button" role="switch" aria-checked={batch.status === 'active'} aria-label={`${batch.label || '未命名卡券'}${batch.status === 'active' ? '已启用' : '未启用'}`} disabled={batch.status === 'voided' || batch.status === 'closed' || togglingBatchId === batch.batchId} onClick={() => onToggle(batch)}><span aria-hidden="true" /><em>{batch.status === 'active' ? '启用' : '未启用'}</em></button><small className="coupons-delay">{metadata?.useNoLogisticsForm ? '无物流表单' : '聊天直发'} · 延时 {metadata?.delaySeconds ?? 0} 秒</small></span>
+            <time className="coupons-muted coupons-time">创建 {formatDate(batch.createdAt)}<br />更新 {formatDate(batch.updatedAt)}</time>
             <span className="coupons-row-actions" aria-label={`${batch.label} 操作`}>
               <button className="btn ghost btn-small coupons-action-button" type="button" aria-label="编辑" onClick={() => onEdit(batch)}>编辑</button>
               <button className="btn ghost btn-small coupons-action-button" type="button" aria-label="关联商品" onClick={() => onBind(batch.batchId)}>关联商品</button>

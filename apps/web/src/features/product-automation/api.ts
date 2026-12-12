@@ -11,6 +11,7 @@ export interface ProductAutomationApiTransport {
 
 export interface ProductAutomationApi {
   getConfig(productId: string): Promise<ProductAutomationConfig>;
+  listConfigs(accountId: string): Promise<ProductAutomationConfig[]>;
   listCoupons(accountId: string, purpose?: 'delivery' | 'gift'): Promise<AutomationCoupon[]>;
   saveConfig(productId: string, input: ProductAutomationUpdate): Promise<ProductAutomationConfig>;
   saveBatch(input: ProductAutomationBatchUpdate): Promise<{ updatedCount: number }>;
@@ -123,6 +124,10 @@ export function createMockProductAutomationApi(seed: Partial<ProductAutomationCo
       configs.set(productId, config);
       return structuredClone(config);
     },
+    async listConfigs(accountId) {
+      const owned = [...configs.values()].filter((config) => config.accountId === accountId);
+      return owned.length > 0 ? owned.map((config) => structuredClone(config)) : [];
+    },
     async listCoupons() { return structuredClone(coupons); },
     async saveConfig(productId, input) {
       const current = configs.get(productId) ?? defaultConfig(productId, 'account-001');
@@ -165,6 +170,11 @@ export function createProductAutomationApi(transport: ProductAutomationApiTransp
     return {
     async getConfig(productId) {
       return readConfig(productId);
+    },
+    async listConfigs(accountId) {
+      const response = await transport.get<{ data?: { items?: Array<{ productId: string; configVersion: number; updatedAt?: string; config: ProductAutomationConfigWire }> } | { items?: Array<{ productId: string; configVersion: number; updatedAt?: string; config: ProductAutomationConfigWire }> } }>(`/api/v1/products/automations?accountId=${encodeURIComponent(accountId)}`);
+      const payload = (response as { data?: { items?: Array<{ productId: string; configVersion: number; updatedAt?: string; config: ProductAutomationConfigWire }> } }).data ?? response as { items?: Array<{ productId: string; configVersion: number; updatedAt?: string; config: ProductAutomationConfigWire }> };
+      return (payload.items ?? []).map((item) => toAutomationConfig({ ...item.config, productId: item.productId, accountId, configVersion: item.configVersion, ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}) }));
     },
     async listCoupons(accountId, purpose) {
       // `delivery` and `gift` are automation rule intents, not coupon batch

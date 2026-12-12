@@ -566,6 +566,8 @@ export interface ProductPatch {
   defaultReplyTemplate?: string | null;
   knowledgeBase?: string | null;
   priceMinor?: number | null;
+  externalProductRef?: string;
+  status?: ProductStatus;
 }
 
 export type InviteStatus = 'active' | 'disabled' | 'used' | 'expired' | 'deleted';
@@ -1548,6 +1550,7 @@ export interface Store {
   listAutoReplyProducts(adminId: string, query: AutoReplyProductListQuery): Promise<AutoReplyProductListResult>;
   getProduct(adminId: string, productId: string): Promise<ProductRecord | undefined>;
   getProductAutomation(adminId: string, productId: string): Promise<ProductAutomationConfigRecord | undefined>;
+  listProductAutomations(adminId: string, accountId: string): Promise<ProductAutomationConfigRecord[]>;
   updateProductAutomation(input: { adminId: string; productId: string; expectedConfigVersion: number; config: ProductAutomationConfig; configDigest: string; syncCouponBindings?: boolean }): Promise<ProductAutomationConfigRecord | undefined>;
   updateProductAutomationsBatch(input: { adminId: string; productIds: string[]; expectedConfigVersions: Record<string, number>; config?: ProductAutomationConfig; configDigest?: string; configByProductId?: Record<string, ProductAutomationConfig>; configDigests?: Record<string, string>; syncCouponBindingsByProduct?: Record<string, boolean> }): Promise<ProductAutomationBatchResult>;
   persistXianyuItemDetail(input: XianyuItemDetailPersistenceInput): Promise<ProductRecord | undefined>;
@@ -1593,6 +1596,7 @@ export interface Store {
     status?: ProductStatus;
   }): Promise<ProductRecord>;
   updateProduct(input: { adminId: string; productId: string; expectedConfigVersion: number; patch: ProductPatch }): Promise<ProductRecord | undefined>;
+  deleteProduct(adminId: string, productId: string): Promise<boolean>;
   upsertExternalProduct(input: { adminId: string; accountId: string; item: XianyuProductItem; syncedAt: string }): Promise<ProductUpsertResult>;
   resetXianyuListRanks(adminId: string, accountId: string): Promise<void>;
   listCouponBatches(adminId: string, query: CouponBatchListQuery): Promise<CouponBatchListResult>;

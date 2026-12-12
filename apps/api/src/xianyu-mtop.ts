@@ -89,7 +89,12 @@ export interface XianyuItemDetailOptions {
   referer?: string;
 }
 
-interface MtopRequestOptions { referer?: string; }
+interface MtopRequestOptions {
+  referer?: string;
+  /** 命中这些业务错误码（完整错误码或前缀，如 FAIL_BIZ）说明是对象级的结果（如商品已删除），
+   *  不代表账号异常，不计入账号健康；结果仍原样返回给调用方。 */
+  expectedBusinessErrors?: string[];
+}
 
 export interface XianyuChatImageUploadResult {
   success: boolean;
@@ -155,7 +160,7 @@ export class XianyuMtopClient {
    * The adapter owns payload construction; this client remains responsible for
    * cookies, signing, retries, response-cookie persistence and failure mapping.
    */
-  async callApi(adminId: string, accountId: string, api: string, version: string, data: Record<string, unknown>, extraParams: Record<string, string> = {}, options: { referer?: string } = {}): Promise<MtopResult> {
+  async callApi(adminId: string, accountId: string, api: string, version: string, data: Record<string, unknown>, extraParams: Record<string, string> = {}, options: MtopRequestOptions = {}): Promise<MtopResult> {
     return this.call(adminId, accountId, api, version, data, extraParams, options);
   }
 
@@ -649,7 +654,8 @@ export class XianyuMtopClient {
           return bindMtopCredential(result, credential);
         }
         const result = { success: false, accountInvalid: false, errorCode: 'MTOP_BUSINESS_ERROR', message: retMessage || 'mtop request failed', response: payload, cookieHeader };
-        await this.reportFailure({ adminId, accountId, api, recoveryRequest, credential, ...result });
+        const businessCode = retMessage.split('::', 1)[0] ?? '';
+        if (!requestOptions.expectedBusinessErrors?.some((code) => code && businessCode.startsWith(code))) await this.reportFailure({ adminId, accountId, api, recoveryRequest, credential, ...result });
         return bindMtopCredential(result, credential);
       } catch (error) {
         if (error instanceof AccountHealthPersistenceError) throw error;

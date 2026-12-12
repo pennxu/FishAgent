@@ -113,6 +113,27 @@ test('Responses accepts unknown providers as metadata without enabling web_searc
   assert.equal(legacyAlias.supportsWebSearch, true);
 });
 
+test('Chat completions wire keeps structured-output support for prompt-contract providers', async () => {
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const fetchImpl = (async (input, init) => {
+    requests.push({ url: String(input), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+    return new Response(JSON.stringify({ model: 'glm-4.6', choices: [{ message: { content: '{"decision":"reply","text":"好的","reason":"","segments":["好的"]}' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  const chat = new OpenAICompatibleModelClient({ apiKey: 'test-key', baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4/chat/completions', model: 'glm-4.6', provider: 'zhipu', wireApi: 'chat', fetchImpl });
+
+  assert.equal(chat.supportsStructuredOutput, true);
+  assert.equal(chat.supportsWebSearch, false);
+  await chat.complete({ messages: [{ role: 'user', content: 'reply' }], structuredOutput: { name: 'auto_reply_decision', schema: { type: 'object' } } });
+
+  // A base URL that already ends with /chat/completions must not be suffixed again.
+  assert.equal(requests[0]?.url, 'https://open.bigmodel.cn/api/coding/paas/v4/chat/completions');
+  // The chat wire leaves protocol-level JSON enforcement to the prompt contract
+  // plus ModelClientService/agent output validation, so it must not send
+  // Responses-specific structured output fields.
+  assert.equal(requests[0]?.body.text, undefined);
+  assert.equal(requests[0]?.body.response_format, undefined);
+});
+
 test('ModelClientService falls back after invalid final structured output', async () => {
   const calls: string[] = [];
   const validator = (result: { content: string }) => {

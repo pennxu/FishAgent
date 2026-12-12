@@ -514,6 +514,25 @@ export class MemoryStore implements Store {
     return record ? this.cloneProductAutomation(record) : undefined;
   }
 
+  async deleteProduct(adminId: string, productId: string): Promise<boolean> {
+    const product = this.products.get(productId);
+    if (!product || !(await this.hasAccountScope(adminId, product.accountId))) return false;
+    this.productAutomations.delete(productId);
+    for (const [bindingId, binding] of [...this.couponBindings]) {
+      if (binding.productId !== productId) continue;
+      this.couponBindings.delete(bindingId);
+      const batch = this.findCouponBatch(binding.batchId);
+      if (batch) batch.version += 1;
+    }
+    this.products.delete(productId);
+    return true;
+  }
+
+  async listProductAutomations(adminId: string, accountId: string): Promise<ProductAutomationConfigRecord[]> {
+    if (!(await this.hasAccountScope(adminId, accountId))) return [];
+    return [...this.productAutomations.values()].filter((record) => record.accountId === accountId).map((record) => this.cloneProductAutomation(record));
+  }
+
   async updateProductAutomation(input: { adminId: string; productId: string; expectedConfigVersion: number; config: ProductAutomationConfig; configDigest: string; syncCouponBindings?: boolean }): Promise<ProductAutomationConfigRecord | undefined> {
     const product = this.products.get(input.productId);
     if (!product) return undefined;
@@ -901,6 +920,8 @@ export class MemoryStore implements Store {
     if (input.patch.defaultReplyTemplate !== undefined) product.defaultReplyTemplate = input.patch.defaultReplyTemplate ?? undefined;
     if (input.patch.knowledgeBase !== undefined) product.knowledgeBase = input.patch.knowledgeBase ?? undefined;
     if (input.patch.priceMinor !== undefined) product.priceMinor = input.patch.priceMinor ?? undefined;
+    if (input.patch.externalProductRef !== undefined) product.externalProductRef = input.patch.externalProductRef || undefined;
+    if (input.patch.status !== undefined) product.status = input.patch.status;
     product.configVersion += 1;
     product.updatedAt = new Date().toISOString();
     return this.productDetail(product);

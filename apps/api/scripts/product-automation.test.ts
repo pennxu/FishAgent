@@ -679,3 +679,21 @@ for (const kind of ['memory-ledger', 'persistent-memory'] as const) {
     });
   }
 }
+
+test('automation listForAccount returns persisted configs once and enforces account scope', async () => {
+  const { admin, account, product, coupon, store, service } = await setup();
+  const config = { ...defaultProductAutomationConfig(), paidAutoDelivery: { ...defaultProductAutomationConfig().paidAutoDelivery, enabled: true, couponBatchIds: [coupon.id], autoConfirm: true } } satisfies ProductAutomationConfig;
+  await service.update({ adminId: admin.id, productId: product.id, expectedConfigVersion: 1, config, requestId: 'req-bulk-1', traceId: 'trace-bulk-1' });
+
+  const items = await service.listForAccount(admin.id, account.id);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].productId, product.id);
+  assert.equal(items[0].config.paidAutoDelivery.enabled, true);
+  assert.ok(items[0].configVersion >= 1);
+
+  const outsider = await store.createAdmin({ email: 'bulk-outsider@example.com', passwordHash: 'hash', displayName: 'Outsider' });
+  await assert.rejects(
+    () => service.listForAccount(outsider.id, account.id),
+    (error: unknown) => (error as { code?: string }).code === 'FORBIDDEN',
+  );
+});

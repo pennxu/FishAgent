@@ -348,6 +348,18 @@ test('settings echo returns saved items when runtime client resolution is degrad
   }
 });
 
+test('describeEnvModelFallback masks the key and only appears when fully configured', async () => {
+  const { describeEnvModelFallback } = await import('../src/openai-settings.js');
+  assert.deepEqual(describeEnvModelFallback({}), undefined);
+  assert.deepEqual(describeEnvModelFallback({ apiKey: 'sk-test', baseUrl: 'https://x.example/v1' }), undefined, 'missing model must not render a fallback');
+  const view = describeEnvModelFallback({ apiKey: 'sk-abcd1234efgh', baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4/chat/completions', model: 'glm-4.6', provider: 'zhipu', wireApi: 'chat' });
+  assert.equal(view?.provider, 'zhipu');
+  assert.equal(view?.model, 'glm-4.6');
+  assert.equal(view?.wire_api, 'chat');
+  assert.equal(view?.api_key_hint, '***efgh');
+  assert.ok(!view?.base_url.includes('sk-'), 'masked view must not include the key');
+});
+
 async function httpJson(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: any }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);

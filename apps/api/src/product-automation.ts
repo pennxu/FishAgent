@@ -53,6 +53,17 @@ export class ProductAutomationService {
     return { id: `virtual:${productId}`, productId, accountId: product.accountId, configVersion: 1, config, configDigest: digestJson(config), createdAt: now, updatedAt: now, product: { id: product.id, accountId: product.accountId, title: product.title } };
   }
 
+  /** One-shot read of every persisted automation config for an account; the
+   * products page renders rule summaries from this instead of N GET requests.
+   * Rows are returned as stored (no coupon-reference repair) so the read path
+   * stays a single SQL round-trip. */
+  async listForAccount(adminId: string, accountId: string): Promise<Array<Pick<ProductAutomationConfigRecord, 'productId' | 'configVersion' | 'updatedAt' | 'config'>>> {
+    if (!UUID_PATTERN.test(accountId)) throw new ServiceError(422, 'VALIDATION_FAILED', 'accountId is invalid');
+    if (!(await this.store.hasAccountScope(adminId, accountId))) throw new ServiceError(403, 'FORBIDDEN', 'account scope required');
+    const records = await this.store.listProductAutomations(adminId, accountId);
+    return records.map((record) => ({ productId: record.productId, configVersion: record.configVersion, updatedAt: record.updatedAt, config: normalizeStoredConfig(record.config) }));
+  }
+
   async update(input: { adminId: string; productId: string; expectedConfigVersion: unknown; config: unknown; requestId: string; traceId: string }): Promise<ProductAutomationConfigRecord> {
     const product = await this.requireProduct(input.adminId, input.productId);
     const expectedConfigVersion = parseVersion(input.expectedConfigVersion);

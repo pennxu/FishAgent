@@ -135,7 +135,7 @@ export interface ModelStreamHandlers {
 export interface ModelClient {
   /** Whether the selected transport can execute OpenAI's built-in web_search tool. */
   supportsWebSearch?: boolean;
-  /** Whether the selected transport can enforce the agent's Responses JSON contract. */
+  /** Whether the selected transport can deliver the agent's structured JSON decision contract. */
   supportsStructuredOutput?: boolean;
   complete(input: ModelCompletionRequest): Promise<ModelCompletionResult>;
   stream?(input: ModelCompletionRequest, handlers: ModelStreamHandlers): Promise<ModelCompletionResult>;
@@ -234,7 +234,12 @@ export class OpenAICompatibleModelClient implements ModelClient {
     this.wireApi = normalizeWireApi(options.wireApi);
     this.responsesProvider = this.wireApi === 'responses' ? normalizeResponsesProvider(options.provider) : 'openai';
     this.supportsWebSearch = this.wireApi === 'responses' && ['openai', 'deepseek'].includes(this.responsesProvider);
-    this.supportsStructuredOutput = this.wireApi === 'responses';
+    // Both wires can serve the Auto Reply JSON decision contract: Responses
+    // enforces it with json_schema at the protocol level, while chat
+    // completions relies on the prompt contract plus output validation in
+    // ModelClientService and the agent. Only transports that cannot call the
+    // model at all report false (for example createUnavailableModelClient).
+    this.supportsStructuredOutput = true;
     this.endpoint = this.wireApi === 'responses' ? toResponsesEndpoint(options.baseUrl) : toChatCompletionsEndpoint(options.baseUrl);
     this.timeoutMs = positiveInteger(options.timeoutMs, DEFAULT_PI_TIMEOUT_MS);
     this.fetchImpl = options.fetchImpl ?? fetch;

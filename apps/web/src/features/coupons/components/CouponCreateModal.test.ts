@@ -1,7 +1,7 @@
 import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { buildCouponPayload, CouponCreateModal, type CouponCreateFormState, validateCouponForm } from './CouponCreateModal';
+import { couponPurposeDeliveryHint, buildCouponPayload, CouponCreateModal, type CouponCreateFormState, validateCouponForm } from './CouponCreateModal';
 import type { CouponBatchVM } from '../types';
 import { ToastProvider } from '../../../shared/ui/ToastProvider';
 import { couponContextError, validateCouponFields } from '../coupon-form-validation';
@@ -50,7 +50,10 @@ describe('CouponCreateModal', () => {
     expect(html).not.toContain('对接信息');
     expect(html).not.toContain('对接消息');
     expect(html).toContain('ui-select-control');
-    expect((html.match(/ui-select-control/g) ?? []).length).toBe(1);
+    // 卡券类型 + 固定文字的发送方式共两个下拉。
+    expect((html.match(/ui-select-control/g) ?? []).length).toBe(2);
+    expect(html).toContain('聊天消息直发');
+    expect(html).toContain('平台无物流发货表单');
     expect(html).toContain('data-coupons-purpose-select="true"');
     expect(html).toContain('coupons-purpose-field');
     expect(html).toContain('coupons-field-label');
@@ -88,5 +91,15 @@ describe('CouponCreateModal', () => {
     expect(validateCouponForm({ ...baseForm, label: '接口卡券', purpose: 'api', apiUrl: 'https://example.com', apiHeaders: '{bad' })).toContain('请求头');
     expect(validateCouponForm({ ...baseForm, label: '多规格', textContent: '内容', multiSpec: true, specName: '套餐' })).toContain('规格名称和规格值');
     expect(validateCouponForm({ ...baseForm, label: '正常卡券', textContent: '内容', description: '{DELIVERY_CONTENT}' })).toBe('');
+  });
+});
+
+describe('couponPurposeDeliveryHint', () => {
+  it('explains delivery semantics for every coupon type', () => {
+    expect(couponPurposeDeliveryHint('text')).toContain('发货方式');
+    expect(couponPurposeDeliveryHint('data')).toContain('一行一份库存');
+    expect(couponPurposeDeliveryHint('data')).toContain('固定为聊天直发');
+    expect(couponPurposeDeliveryHint('api')).toContain('固定为聊天直发');
+    expect(couponPurposeDeliveryHint('image')).toContain('聊天图片消息');
   });
 });

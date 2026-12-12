@@ -6,6 +6,7 @@ import { createMockProductsApi, type ProductsApi } from '../api';
 import { resolveRuntimeApi } from '../../../api/runtime';
 import { useProductsController } from '../controller';
 import { ProductDetailPanel } from './ProductDetailPanel';
+import { ProductDeleteModal } from './ProductDeleteModal';
 import { ProductDrawer } from './ProductDrawer';
 import { ProductListStateView } from './ProductStateView';
 import { ProductTable } from './ProductTable';
@@ -47,6 +48,9 @@ function AccountProductsPage({ api: providedApi, automationApi: providedAutomati
   const [automationNotice, setAutomationNotice] = useState<string | null>(null);
   const [automationErrorToast, setAutomationErrorToast] = useState<string | null>(null);
   const [syncToast, setSyncToast] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<NonNullable<typeof controller.detail.data> | null>(null);
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
   const [automationSummaries, setAutomationSummaries] = useState<Record<string, { label: string; detail: string; tone: 'ok' | 'warn' | 'muted' }>>({});
   const { setFilters } = controller;
   const automationController = useProductAutomationController({ api: automationApi, accountId: currentAccountId ?? undefined, productId: automationProductId });
@@ -75,6 +79,7 @@ function AccountProductsPage({ api: providedApi, automationApi: providedAutomati
     setKnowledgeBaseProductId(undefined);
     setAutomationDrafts({});
     setSelectedProductIds([]);
+    setDeleteTarget(null);
   }, [scopedAccountId, setFilters]);
 
   const products = controller.state.data?.items ?? [];
@@ -87,16 +92,22 @@ function AccountProductsPage({ api: providedApi, automationApi: providedAutomati
       setAutomationSummaries({});
       return () => { cancelled = true; };
     }
-    void Promise.all(products.map(async (product) => {
-      try {
-        const config = await automationApi.getConfig(product.id);
+    // 单次批量读取当前账号的全部自动化配置，避免逐商品请求拖慢列表。
+    void automationApi.listConfigs(currentAccountId).then((configs) => {
+      if (cancelled) return;
+      const byProduct = new Map(configs.map((config) => [config.productId, config]));
+      const entries = products.map((product) => {
+        const config = byProduct.get(product.id);
+        if (!config) return [product.id, { label: '未启用', detail: '发货 —　改价 —　赠品 —　求评 —', tone: 'muted' }] as const;
         const enabled = [config.delivery, config.reprice, config.gift, config.review].filter((rule) => rule.enabled).length;
-        const detail = enabled ? `${config.delivery.enabled ? '发货 ✓' : '发货 —'}　${config.reprice.enabled ? '改价 ✓' : '改价 —'}　${config.gift.enabled ? '赠品 ✓' : '赠品 —'}　${config.review.enabled ? `求评 ${config.review.reviewInitialMinutes ?? 72 * 60}分钟/${config.review.reviewMaxCount ?? 1}次` : '求评 —'}` : '';
-        return [product.id, { label: enabled ? `${enabled}/4 已启用` : '未配置', detail, tone: enabled > 0 ? 'ok' : 'muted' }] as const;
-      } catch {
-        return [product.id, { label: '读取失败', detail: '自动化配置暂不可用', tone: 'warn' }] as const;
-      }
-    })).then((entries) => { if (!cancelled) setAutomationSummaries(Object.fromEntries(entries)); });
+        const detail = `${config.delivery.enabled ? '发货 ✓' : '发货 —'}　${config.reprice.enabled ? '改价 ✓' : '改价 —'}　${config.gift.enabled ? '赠品 ✓' : '赠品 —'}　${config.review.enabled ? `求评 ${config.review.reviewInitialMinutes ?? 72 * 60}分钟/${config.review.reviewMaxCount ?? 1}次` : '求评 —'}`;
+        return [product.id, { label: enabled ? `${enabled}/4 已启用` : '未启用', detail, tone: enabled > 0 ? 'ok' : 'muted' }] as const;
+      });
+      setAutomationSummaries(Object.fromEntries(entries));
+    }).catch(() => {
+      if (cancelled) return;
+      setAutomationSummaries(Object.fromEntries(products.map((product) => [product.id, { label: '读取失败', detail: '自动化配置暂不可用', tone: 'warn' }] as const)));
+    });
     return () => { cancelled = true; };
   }, [automationApi, currentAccountId, products]);
 
@@ -142,22 +153,46 @@ function AccountProductsPage({ api: providedApi, automationApi: providedAutomati
     controller.closeXianyuDetail();
     setBatchOpen(true);
   };
+  const openProductDelete = (product: NonNullable<typeof controller.detail.data>) => {
+    closeSecondaryOverlays();
+    controller.closeProduct();
+    controller.closeXianyuDetail();
+    controller.clearMutation();
+    setDeleteTarget(product);
+  };
 
   return (
     <section className="page-stack products-domain" data-products-domain>
       <article className="card panel products-panel">
         <ProductToolbar currentAccount={currentAccount} contextLoading={accountsLoading} contextError={accountsError} contextMissing={contextMissing} filters={controller.filters} phase={controller.state.phase} syncing={controller.mutation.phase === 'saving'} selectedCount={selectedProductIds.length} onKeywordChange={controller.setKeyword} onStatusChange={(status) => controller.setFilters((previous) => ({ ...previous, status, page: 1 }))} onRefresh={controller.reload} onSync={() => { if (currentAccountId) void controller.syncFromXianyu(currentAccountId); }} onCreate={() => { if (!currentAccountId) return; openProductEditor({ mode: 'create' }); }} onChooseAccount={() => { window.history.pushState({}, '', buildAccountsReauthorizePath()); window.dispatchEvent(new PopStateEvent('popstate')); }} onBatchConfigure={openBatchAutomation} />
         {controller.mutation.error && <div className="products-inline-error" role="alert">{controller.mutation.error.message}</div>}
-        {controller.state.phase === 'success' && pageData && <ProductTable products={products} page={pageData.page} totalPages={pageData.totalPages} total={pageData.total} sortBy={controller.filters.sortBy ?? 'xianyuOrder'} sortOrder={controller.filters.sortOrder ?? 'asc'} onSortChange={(sortBy, sortOrder) => controller.setFilters((previous) => ({ ...previous, sortBy, sortOrder, page: 1 }))} onPageChange={(page) => controller.setFilters((previous) => ({ ...previous, page }))} onOpen={openProduct} onOpenXianyuDetail={openXianyuDetail} onOpenKnowledgeBase={openKnowledgeBase} selectedIds={selectedProductIds} onToggleSelected={(productId) => setSelectedProductIds((previous) => previous.includes(productId) ? previous.filter((id) => id !== productId) : [...previous, productId])} onToggleAll={(checked) => setSelectedProductIds(checked ? products.map((product) => product.id) : [])} onOpenAutomation={(productId) => { setAutomationNotice(null); openAutomation(productId); }} automationSummary={(product) => automationSummaries[product.id] ?? { label: '读取中...', detail: '正在读取规则', tone: 'muted' }} />}
+        {controller.state.phase === 'success' && pageData && <ProductTable products={products} page={pageData.page} totalPages={pageData.totalPages} total={pageData.total} sortBy={controller.filters.sortBy ?? 'xianyuOrder'} sortOrder={controller.filters.sortOrder ?? 'asc'} onSortChange={(sortBy, sortOrder) => controller.setFilters((previous) => ({ ...previous, sortBy, sortOrder, page: 1 }))} onPageChange={(page) => controller.setFilters((previous) => ({ ...previous, page }))} onOpen={openProduct} onOpenXianyuDetail={openXianyuDetail} onOpenKnowledgeBase={openKnowledgeBase} onOpenPublish={async (productId) => {
+  const current = products.find((candidate) => candidate.id === productId);
+  if (!current) return;
+  closeSecondaryOverlays();
+  controller.closeProduct();
+  controller.closeXianyuDetail();
+  controller.clearMutation();
+  // 列表响应不带发布图片的 base64 载荷（体积原因），编辑/发布前先取全量详情以恢复图片。
+  try {
+    const full = await api.getDetail(productId);
+    setDrawer({ mode: 'edit', product: full });
+  } catch {
+    setDrawer({ mode: 'edit', product: current });
+  }
+}} onDelete={openProductDelete} selectedIds={selectedProductIds} onToggleSelected={(productId) => setSelectedProductIds((previous) => previous.includes(productId) ? previous.filter((id) => id !== productId) : [...previous, productId])} onToggleAll={(checked) => setSelectedProductIds(checked ? products.map((product) => product.id) : [])} onOpenAutomation={(productId) => { setAutomationNotice(null); openAutomation(productId); }} automationSummary={(product) => automationSummaries[product.id] ?? { label: '读取中...', detail: '正在读取规则', tone: 'muted' }} />}
         <ProductListStateView phase={controller.state.phase} error={controller.state.error} onRetry={controller.reload} accountSelectionRequired={contextMissing} />
       </article>
       <ProductDetailPanel state={controller.detail} onClose={controller.closeProduct} onRetry={() => controller.detail.productId && controller.openProduct(controller.detail.productId)} onEdit={(product) => { controller.closeProduct(); openProductEditor({ mode: 'edit', product }); }} />
       {knowledgeBaseProductId && products.find((product) => product.id === knowledgeBaseProductId) && <ProductKnowledgeBaseModal product={products.find((product) => product.id === knowledgeBaseProductId)!} saving={controller.mutation.phase === 'saving'} error={controller.mutation.error} onClose={() => { setKnowledgeBaseProductId(undefined); controller.clearMutation(); }} onSave={async (knowledgeBase) => Boolean(await controller.updateKnowledgeBase(products.find((product) => product.id === knowledgeBaseProductId)!, knowledgeBase))} onGenerateFromConversations={(product) => controller.generateKnowledgeBaseFromConversations(product)} onOptimizeKnowledgeBase={(product) => controller.optimizeKnowledgeBase(product)} />}
       <XianyuDetailDrawer state={controller.xianyuDetail} onClose={controller.closeXianyuDetail} onRetry={() => controller.xianyuDetail.productId && controller.openXianyuDetail(controller.xianyuDetail.productId)} onSync={() => controller.xianyuDetail.productId && controller.syncXianyuDetail(controller.xianyuDetail.productId)} onChooseAccount={() => { window.history.pushState({}, '', buildAccountsReauthorizePath(currentAccountId)); window.dispatchEvent(new PopStateEvent('popstate')); }} />
-      {drawer && <ProductDrawer mode={drawer.mode} accountId={currentAccountId} product={drawer.product} error={controller.mutation.error} saving={controller.mutation.phase === 'saving'} onClose={() => setDrawer(null)} onCreate={async (values) => Boolean(await controller.createDraft(values))} onUpdate={async (productId, patch, configVersion) => Boolean(await controller.updateDraft(productId, patch, configVersion))} onPublish={controller.publishProduct} previewProduct={controller.previewProduct} optimizeDescription={async (input) => controller.optimizeDescription({ accountId: currentAccountId ?? '', ...input })} />}
+      {drawer && <ProductDrawer mode={drawer.mode} accountId={currentAccountId} product={drawer.product} error={controller.mutation.error} saving={controller.mutation.phase === 'saving'} onClose={() => setDrawer(null)} onCreate={async (values) => Boolean(await controller.createDraft(values))} onUpdate={async (productId, patch, configVersion) => Boolean(await controller.updateDraft(productId, patch, configVersion))} onPublish={async (values, productId, options) => { const outcome = await controller.publishProduct(values, productId, options); if (!outcome) return false; setPublishNotice(outcome.mode === 'updated' ? '已更新闲鱼原商品，没有新建商品' : '已发布为新的闲鱼商品'); return true; }} previewProduct={controller.previewProduct} optimizeDescription={async (input) => controller.optimizeDescription({ accountId: currentAccountId ?? '', ...input })} />}
       {automationNotice && <Toast message={automationNotice} tone="success" onDismiss={() => setAutomationNotice(null)} />}
       {automationErrorToast && <Toast message={automationErrorToast} tone="error" onDismiss={() => setAutomationErrorToast(null)} />}
       {syncToast && <Toast message={syncToast} tone="error" onDismiss={() => setSyncToast(null)} />}
+      {deleteNotice && <Toast message={deleteNotice} tone="success" onDismiss={() => setDeleteNotice(null)} />}
+      {publishNotice && <Toast message={publishNotice} tone="success" onDismiss={() => setPublishNotice(null)} />}
+      {deleteTarget && <ProductDeleteModal product={deleteTarget} submitting={controller.mutation.phase === 'saving'} error={controller.mutation.error?.message ?? null} onClose={() => { setDeleteTarget(null); controller.clearMutation(); }} onConfirm={async () => { const ok = await controller.deleteProduct(deleteTarget.id); if (ok) { setDeleteTarget(null); setDeleteNotice('商品已删除'); } }} />}
       <AutomationDrawer open={Boolean(automationProductId)} product={products.find((product) => product.id === automationProductId) ?? null} accountLabel={currentAccount?.displayName ?? '当前账号'} config={automationController.config} coupons={automationController.coupons} loadPhase={automationController.loadPhase} savePhase={automationController.savePhase} error={automationController.error} draft={automationProductId ? automationDrafts[`${currentAccountId ?? 'unknown'}:${automationProductId}`] ?? null : null} onClose={(draft) => { if (automationProductId && draft) setAutomationDrafts((previous) => ({ ...previous, [`${currentAccountId ?? 'unknown'}:${automationProductId}`]: draft })); setAutomationProductId(undefined); }} onSave={async (input) => { const result = await automationController.save(input); if (result) { await controller.reload(); if (automationProductId) setAutomationDrafts((previous) => { const next = { ...previous }; delete next[`${currentAccountId ?? 'unknown'}:${automationProductId}`]; return next; }); setAutomationNotice('商品自动化配置已保存'); setAutomationProductId(undefined); } return result; }} />
       <BatchAutomationDialog open={batchOpen} productIds={selectedProductIds} error={automationController.error} onCancel={() => setBatchOpen(false)} onSave={async (input) => { const result = await automationController.saveBatch(input); if (result) { setAutomationNotice(`已保存 ${result.updatedCount} 件商品的自动化规则`); setBatchOpen(false); setSelectedProductIds([]); } return result; }} />
       {accountsError && <div className="products-inline-error" role="alert">账号上下文加载失败：{accountsError}</div>}
