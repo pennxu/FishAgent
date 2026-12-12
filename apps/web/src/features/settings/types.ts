@@ -111,6 +111,8 @@ export interface OpenAIProviderStateVM {
 
 export interface OpenAIProviderRefVM { role: OpenAIConfigRole; id?: string; provider: string; model: string; }
 
+export interface OpenAIEnvFallbackVM { provider: string; base_url: string; model: string; wire_api: string; api_key_hint: string; }
+
 export interface OpenAIRuntimeVM {
   feature_enabled?: boolean;
   mode: OpenAIRoutingMode;
@@ -125,6 +127,7 @@ export interface OpenAIRuntimeVM {
   last_transition_reason?: string;
   config_generation: number;
   routing_version: number;
+  env_fallback?: OpenAIEnvFallbackVM;
   server_time: string;
 }
 

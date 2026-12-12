@@ -41,7 +41,7 @@ import { AutoReplyService, type AutoReplyAcknowledgementEvaluator } from './auto
 import { ReliableExternalAutoReplySender } from './auto-reply-outbox.js';
 import { AutoReplyAgentSettingsService, resolveAutoReplyAgentDefaults, secondsToMilliseconds } from './auto-reply-agent-settings.js';
 import { ToolCallingAutoReplyAgent } from './auto-reply-agent.js';
-import { OpenAISettingsService } from './openai-settings.js';
+import { OpenAISettingsService, describeEnvModelFallback } from './openai-settings.js';
 import { ModelProviderRuntimePool } from './model-provider-runtime.js';
 import { AutoReplyActivityService } from './auto-reply-activity.js';
 import { AutoReplyRepairRuntime } from './auto-reply-repair-runtime.js';
@@ -55,7 +55,7 @@ import { ProductAutomationTrigger, ProductAutomationWorker } from './product-aut
 import { XianyuProductAutomationExecutionAdapter } from './product-automation-xianyu.js';
 import { conversationRefreshMode, messageRefreshMode } from './messages-loading-policy.js';
 import { CouponAssetService } from './coupon-assets.js';
-import { ProductPublishService } from './product-publish.js';
+import { ProductPublishService, fetchPublishImagesFromUrls } from './product-publish.js';
 import { ProductKnowledgeBaseService } from './product-knowledge-base.js';
 import { classifyXianyuFailure } from './xianyu-account-health.js';
 import { PiSkillManager, PiSkillError } from './pi-skills.js';
@@ -1662,6 +1662,11 @@ async function dispatch(runtime: AppRuntime, ctx: RequestContext, response: Serv
     if (ctx.method === 'POST') return mutation(runtime, ctx, authContext, undefined, async () => success(ctx, await read()));
     return { statusCode: 200, body: success(ctx, await read()).body };
   }
+  if (ctx.path === '/api/v1/products/automations' && ctx.method === 'GET') {
+    const accountId = String(ctx.query.accountId ?? '').trim();
+    if (!accountId) throw new ServiceError(422, 'VALIDATION_FAILED', 'accountId is required');
+    return { statusCode: 200, body: success(ctx, { accountId, items: await productAutomation.listForAccount(authContext.admin.id, accountId) }).body };
+  }
   const productAutomationMatch = ctx.path.match(/^\/api\/v1\/products\/([^/]+)\/automation$/);
   if (ctx.path === '/api/v1/products/automation/batch' && ctx.method === 'POST') {
     return mutation(runtime, ctx, authContext, undefined, async () => {
@@ -1685,9 +1690,13 @@ async function dispatch(runtime: AppRuntime, ctx: RequestContext, response: Serv
     const accountId = optionalString(ctx.body.accountId);
     return mutation(runtime, ctx, authContext, accountId, async () => {
       if (!accountId) throw new ServiceError(422, 'VALIDATION_FAILED', 'accountId is required');
+      const uploadedImages = readPublishImages(ctx.body.images);
+      const urlImages = uploadedImages.length === 0 ? await fetchPublishImagesFromUrls(ctx.body.imageUrls) : [];
       const published = await runtime.productPublisher.publish({
         adminId: authContext.admin.id,
         accountId,
+        productId: optionalString(ctx.body.productId),
+        publishMode: optionalString(ctx.body.publishMode) === 'create' ? 'create' : 'auto',
         title: String(ctx.body.title ?? ''),
         description: String(ctx.body.description ?? ''),
         categoryCode: optionalString(ctx.body.categoryCode),
@@ -1697,7 +1706,7 @@ async function dispatch(runtime: AppRuntime, ctx: RequestContext, response: Serv
         postageMinor: parseOptionalPublishMinor(ctx.body.postageMinor ?? ctx.body.postage),
         location: parsePublishLocation(ctx.body.location),
         specOverrides: parsePublishSpecOverrides(ctx.body.specOverrides),
-        images: readPublishImages(ctx.body.images),
+        images: [...uploadedImages, ...urlImages],
         requestId: ctx.requestId,
         traceId: ctx.traceId,
       });
@@ -1708,12 +1717,14 @@ async function dispatch(runtime: AppRuntime, ctx: RequestContext, response: Serv
     const accountId = optionalString(ctx.body.accountId);
     return mutation(runtime, ctx, authContext, accountId, async () => {
       if (!accountId) throw new ServiceError(422, 'VALIDATION_FAILED', 'accountId is required');
+      const previewUploaded = readPublishImages(ctx.body.images);
+      const previewUrlImages = previewUploaded.length === 0 ? await fetchPublishImagesFromUrls(ctx.body.imageUrls) : [];
       const preview = await runtime.productPublisher.preview({
         adminId: authContext.admin.id,
         accountId,
         title: String(ctx.body.title ?? ''),
         description: String(ctx.body.description ?? ''),
-        images: readPublishImages(ctx.body.images),
+        images: [...previewUploaded, ...previewUrlImages],
         requestId: ctx.requestId,
         traceId: ctx.traceId,
       });
@@ -1746,7 +1757,7 @@ async function dispatch(runtime: AppRuntime, ctx: RequestContext, response: Serv
     return mutation(runtime, ctx, authContext, accountId, async () => {
       if (!accountId) throw new ServiceError(422, 'VALIDATION_FAILED', 'accountId is required');
       const result = await productSync.sync({ adminId: authContext.admin.id, accountId, pageSize: ctx.body.pageSize, maxPages: ctx.body.maxPages, requestId: ctx.requestId, traceId: ctx.traceId });
-      return success(ctx, { ...result, items: result.items.map(toProductView) });
+      return success(ctx, { ...result, items: result.items.map((product) => stripPublishImagePayloads(toProductView(product))) });
     });
   }
   if (ctx.path === '/api/v1/products' && ctx.method === 'POST') {
@@ -1771,6 +1782,13 @@ async function dispatch(runtime: AppRuntime, ctx: RequestContext, response: Serv
     return mutation(runtime, ctx, authContext, undefined, async () => {
       const product = await products.update({ adminId: authContext.admin.id, productId, accountId, expectedConfigVersion, patch: ctx.body, requestId: ctx.requestId, traceId: ctx.traceId });
       return success(ctx, toProductView(product));
+    });
+  }
+  if (productMatch && ctx.method === 'DELETE') {
+    const productId = decodeURIComponent(productMatch[1]);
+    return mutation(runtime, ctx, authContext, undefined, async () => {
+      const result = await products.delete({ adminId: authContext.admin.id, productId, requestId: ctx.requestId, traceId: ctx.traceId });
+      return success(ctx, { id: result.id, deleted: true });
     });
   }
 
@@ -1857,6 +1875,11 @@ async function buildOpenAiRuntimeView(runtime: AppRuntime, adminId: string, acco
     routing_version: routing.routingVersion,
     runtime_status: runtimeStatus,
     ...(runtimeErrorCode ? { runtime_error_code: runtimeErrorCode } : {}),
+    // Surface the process-level env configuration so operators can see why
+    // Workspace/Auto Reply still call a model while no account config is saved.
+    ...(describeEnvModelFallback({ apiKey: runtime.config.modelApiKey, baseUrl: runtime.config.modelBaseUrl, model: runtime.config.modelName, provider: runtime.config.modelProvider, wireApi: runtime.config.modelWireApi })
+      ? { env_fallback: describeEnvModelFallback({ apiKey: runtime.config.modelApiKey, baseUrl: runtime.config.modelBaseUrl, model: runtime.config.modelName, provider: runtime.config.modelProvider, wireApi: runtime.config.modelWireApi }) }
+      : {}),
     server_time: new Date().toISOString(),
   };
 }
@@ -2177,7 +2200,9 @@ async function handleConversationUpgrade(runtime: AppRuntime, wsServer: WebSocke
   const match = url.pathname.match(/^\/api\/v1\/conversations\/([^/]+)\/events$/);
   if (!match) { socket.destroy(); return; }
   const origin = request.headers.origin;
-  if (!origin || !runtime.config.webSocketAllowedOrigins.includes(origin)) { rejectUpgrade(socket, 403, 'origin forbidden'); return; }
+  // Guard the array too: embedded runtimes (CLI harnesses, embedded previews)
+  // may construct createApp with a partial config and no origin allowlist.
+  if (!origin || !runtime.config.webSocketAllowedOrigins?.includes(origin)) { rejectUpgrade(socket, 403, 'origin forbidden'); return; }
   const cookies = parseCookies(request.headers.cookie);
   const authContext = await runtime.auth.accessFromSession(cookies.session_id);
   if (!authContext) { rejectUpgrade(socket, 401, 'session required'); return; }
@@ -2256,8 +2281,27 @@ function parseExpectedProductVersion(ctx: RequestContext): number {
 
 type ProductView = Omit<ProductRecord, 'attributes'> & { attributesJson: Record<string, unknown> };
 
+/** 商品列表/同步等集合响应不带发布图片的 base64 载荷：单件可达数百 KB，
+ * 逐件下发会让列表响应线性膨胀。编辑流程通过 GET /products/:id 取全量。 */
+function stripPublishImagePayloads(product: ProductView): ProductView {
+  const attributes = product.attributesJson;
+  const publish = attributes && typeof attributes === 'object' && !Array.isArray(attributes) ? (attributes as Record<string, unknown>).publish : undefined;
+  if (!publish || typeof publish !== 'object' || Array.isArray(publish)) return product;
+  const images = (publish as Record<string, unknown>).images;
+  if (!Array.isArray(images) || images.length === 0) return product;
+  let stripped = false;
+  const lightImages = images.map((image) => {
+    if (!image || typeof image !== 'object' || typeof (image as Record<string, unknown>).dataUrl !== 'string') return image;
+    stripped = true;
+    const { dataUrl: _dataUrl, ...rest } = image as Record<string, unknown>;
+    return rest;
+  });
+  if (!stripped) return product;
+  return { ...product, attributesJson: { ...attributes, publish: { ...(publish as Record<string, unknown>), images: lightImages } } };
+}
+
 function toProductListView(result: ProductListResult): Omit<ProductListResult, 'items'> & { items: ProductView[] } {
-  return { ...result, items: result.items.map(toProductView) };
+  return { ...result, items: result.items.map((product) => stripPublishImagePayloads(toProductView(product))) };
 }
 
 function toProductView(product: ProductRecord): ProductView {

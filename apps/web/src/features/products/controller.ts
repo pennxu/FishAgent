@@ -27,8 +27,22 @@ export function toProductsLoadError(error: unknown): ProductsLoadError {
   }
   if (status === 403) return { code: 'FORBIDDEN', message: '当前管理员没有读取商品的权限。', retryable: false };
   if (status === 404) return { code: 'NOT_FOUND', message: '商品接口暂不可用，请确认后端商品切片已部署。', retryable: false };
+  if (status === 422 && /externalProductRef/i.test(remoteMessage)) return { code: 'NOT_LINKED', message: '该商品还没有关联闲鱼商品编号（本地草稿）。请先从闲鱼同步商品，或通过发布流程发布后再查看闲鱼详情。', retryable: false };
   if (error instanceof TypeError) return { code: 'NETWORK_ERROR', message: '商品服务暂时不可用，请检查连接后重试。', retryable: true };
   return { code: 'UNKNOWN', message: error instanceof Error ? error.message : '商品列表加载失败，请重试。', retryable: true };
+}
+
+export function toProductDeleteError(error: unknown): ProductMutationError {
+  const status = typeof error === 'object' && error && 'status' in error ? Number((error as { status?: unknown }).status) : undefined;
+  const payload = typeof error === 'object' && error && 'payload' in error ? (error as { payload?: unknown }).payload : undefined;
+  const remoteCode = payload && typeof payload === 'object' && 'error' in payload && (payload as { error?: unknown }).error && typeof (payload as { error: { code?: unknown } }).error === 'object'
+    ? String((payload as { error: { code?: unknown } }).error.code ?? '')
+    : '';
+  if (status === 404) return { code: 'NOT_FOUND', message: '商品不存在或已被删除，请刷新商品列表。', retryable: false };
+  if (status === 403) return { code: 'FORBIDDEN', message: '当前管理员没有删除商品的权限。', retryable: false };
+  if (status === 409 || remoteCode === 'CONFLICT') return { code: 'CONFLICT', message: '商品仍被订单或交付记录引用，暂时无法删除。', retryable: false };
+  if (error instanceof TypeError) return { code: 'NETWORK_ERROR', message: '商品服务暂时不可用，请检查连接后重试。', retryable: true };
+  return { code: 'UNKNOWN', message: '商品删除失败，请重试。', retryable: true };
 }
 
 export function toProductsMutationError(error: unknown): ProductMutationError {
@@ -43,12 +57,22 @@ export function toProductsMutationError(error: unknown): ProductMutationError {
     : '';
   if (status === 409 && code === 'ACCOUNT_REAUTH_REQUIRED' && detailCode === 'ACCOUNT_VALIDATION_REQUIRED') return { code: 'ACCOUNT_REAUTH_REQUIRED', reason: 'SLIDER_VALIDATION', message: '请先在闲鱼商品详情页完成滑块验证，再到账号管理回写验证后的最新完整 Cookie，最后重新同步详情。', retryable: false };
   if (status === 409 && code === 'ACCOUNT_REAUTH_REQUIRED') return { code: 'ACCOUNT_REAUTH_REQUIRED', reason: 'REAUTH', message: '闲鱼账号登录态已失效，请先重新登录账号。', retryable: false };
+  if (status === 409 && code === 'XIANYU_EDIT_TARGET_MISSING') return { code: 'EDIT_TARGET_MISSING', message: '原闲鱼商品已不存在（可能已在闲鱼上被删除），无法在原商品上更新。可以改为新建发布。', retryable: false };
+  if (code === 'XIANYU_PUBLISH_FAILED') {
+    const platformMessage = error instanceof Error && error.message.trim() ? error.message.trim() : '闲鱼发布失败，请稍后重试。';
+    return { code: 'SYNC_FAILED', message: platformMessage.includes('::') ? platformMessage.split('::').pop()! : platformMessage, retryable: true };
+  }
   if (status === 502 || code === 'XIANYU_SYNC_FAILED') return { code: 'SYNC_FAILED', message: '闲鱼商品同步失败，请稍后重试。', retryable: true };
   if (status === 403) return { code: 'FORBIDDEN', message: '当前管理员没有写入商品的权限。', retryable: false };
   if (status === 409 || code === 'PRODUCT_VERSION_CONFLICT') return { code: 'VERSION_CONFLICT', message: '商品已被其他操作更新，请保留本地草稿后重新加载。', retryable: false };
-  if (status === 422) return { code: 'VALIDATION_FAILED', message: '商品字段校验失败，请检查输入。', retryable: false };
+  if (status === 422) return { code: 'VALIDATION_FAILED', message: error instanceof Error && error.message.trim() ? error.message.trim() : '商品字段校验失败，请检查输入。', retryable: false };
   if (error instanceof TypeError) return { code: 'NETWORK_ERROR', message: '商品服务暂时不可用，请检查连接后重试。', retryable: true };
   return { code: 'UNKNOWN', message: error instanceof Error ? error.message : '商品保存失败，请重试。', retryable: true };
+}
+
+/** 发布成功后的结果：updated = 更新了原闲鱼商品（商品 ID 不变），created = 新建了一个闲鱼商品。 */
+export interface ProductPublishOutcome {
+  mode: 'created' | 'updated';
 }
 
 export interface ProductsMutationState {
@@ -71,9 +95,10 @@ export interface ProductsController {
   updateKnowledgeBase: (product: ProductVM, knowledgeBase: string) => Promise<ProductVM | null>;
   generateKnowledgeBaseFromConversations: (product: ProductVM) => Promise<import('./api').ProductKnowledgeBaseActionVM | null>;
   optimizeKnowledgeBase: (product: ProductVM) => Promise<import('./api').ProductKnowledgeBaseActionVM | null>;
-  publishProduct: (values: ProductPublishFormValues) => Promise<boolean>;
+  publishProduct: (values: ProductPublishFormValues, productId?: string, options?: { publishMode?: 'create' }) => Promise<ProductPublishOutcome | null>;
   previewProduct: (values: Pick<ProductPublishFormValues, 'accountId' | 'title' | 'description' | 'attachments'>) => Promise<ProductPublishPreviewVM>;
-  optimizeDescription: (input: { accountId: string; title: string; description: string }) => Promise<string>;
+  optimizeDescription: (input: { accountId: string; title: string; description: string }) => Promise<{ description: string; title?: string }>;
+  deleteProduct: (productId: string) => Promise<boolean>;
   syncFromXianyu: (accountId: string) => Promise<boolean>;
   syncError: ProductMutationError | null;
   clearMutation: () => void;
@@ -170,10 +195,12 @@ export function useProductsController(options: { api?: ProductsApi; initialFilte
       return null;
     }
   }, [productsApi, reload]);
-  const publishProduct = useCallback(async (values: ProductPublishFormValues) => {
+  const publishProduct = useCallback(async (values: ProductPublishFormValues, productId?: string, options?: { publishMode?: 'create' }) => {
     setMutation({ phase: 'saving', error: null });
     try {
       const result = await productsApi.publishProduct({
+        productId,
+        ...(options?.publishMode ? { publishMode: options.publishMode } : {}),
         accountId: values.accountId.trim(),
         title: values.title.trim(),
         description: values.description.trim(),
@@ -188,10 +215,10 @@ export function useProductsController(options: { api?: ProductsApi; initialFilte
       });
       setMutation({ phase: 'success', error: null });
       await reload();
-      return Boolean(result.product.externalProductRef || result.itemId);
+      return result.product.externalProductRef || result.itemId ? { mode: result.mode ?? 'created' } : null;
     } catch (error) {
       setMutation({ phase: 'error', error: toProductsMutationError(error) });
-      return false;
+      return null;
     }
   }, [productsApi, reload]);
   const previewProduct = useCallback(async (values: Pick<ProductPublishFormValues, 'accountId' | 'title' | 'description' | 'attachments'>) => productsApi.previewProduct({ accountId: values.accountId.trim(), title: values.title.trim(), description: values.description.trim(), attachments: values.attachments }), [productsApi]);
@@ -199,10 +226,10 @@ export function useProductsController(options: { api?: ProductsApi; initialFilte
     try {
       const result = await productsApi.optimizeDescription(input);
       setMutation({ phase: 'idle', error: null });
-      return result.description;
+      return { description: result.description, title: result.title };
     } catch (error) {
       setMutation({ phase: 'error', error: toProductsMutationError(error) });
-      return input.description;
+      return { description: input.description };
     }
   }, [productsApi]);
 
@@ -290,7 +317,19 @@ export function useProductsController(options: { api?: ProductsApi; initialFilte
       return false;
     }
   }, [productsApi, reload]);
+  const deleteProduct = useCallback(async (productId: string) => {
+    setMutation({ phase: 'saving', error: null });
+    try {
+      await productsApi.deleteProduct(productId);
+      setMutation({ phase: 'success', error: null });
+      await reload();
+      return true;
+    } catch (error) {
+      setMutation({ phase: 'error', error: toProductDeleteError(error) });
+      return false;
+    }
+  }, [productsApi, reload]);
   const clearMutation = useCallback(() => setMutation({ phase: 'idle', error: null }), []);
 
-  return { filters, setFilters, setKeyword, reload, openProduct, closeProduct, openXianyuDetail, syncXianyuDetail, closeXianyuDetail, createDraft, updateDraft, updateKnowledgeBase, generateKnowledgeBaseFromConversations, optimizeKnowledgeBase, publishProduct, previewProduct, optimizeDescription, syncFromXianyu, syncError, clearMutation, state, detail, xianyuDetail, mutation };
+  return { filters, setFilters, setKeyword, reload, openProduct, closeProduct, openXianyuDetail, syncXianyuDetail, closeXianyuDetail, createDraft, updateDraft, updateKnowledgeBase, generateKnowledgeBaseFromConversations, optimizeKnowledgeBase, publishProduct, previewProduct, optimizeDescription, deleteProduct, syncFromXianyu, syncError, clearMutation, state, detail, xianyuDetail, mutation };
 }

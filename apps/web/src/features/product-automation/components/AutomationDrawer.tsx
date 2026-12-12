@@ -57,6 +57,8 @@ export function AutomationDrawer({ open, product, accountLabel = '当前账号',
     [draft, pickerCoupons],
   );
 
+  const anyRuleEnabled = Boolean(draft && (['delivery', 'reprice', 'gift', 'review'] as const).some((key) => draft[key].enabled));
+
   if (!open || !product) return null;
 
   const rule = draft?.[activeTab];
@@ -91,7 +93,7 @@ export function AutomationDrawer({ open, product, accountLabel = '当前账号',
             </div>
             <div className="automation-head-actions">
               <span className={`automation-status${loadPhase === 'error' || savePhase === 'error' ? ' error' : ''}`}>
-                {loadPhase === 'loading' ? '加载中…' : loadPhase === 'error' ? '加载失败' : savePhase === 'saving' ? '保存中…' : savePhase === 'error' ? '保存失败' : '● 运行中'}
+                {loadPhase === 'loading' ? '加载中…' : loadPhase === 'error' ? '加载失败' : savePhase === 'saving' ? '保存中…' : savePhase === 'error' ? '保存失败' : anyRuleEnabled ? '● 运行中' : '○ 未启用规则'}
               </span>
               <button className="icon-button" type="button" aria-label="关闭自动化配置" onClick={close}>×</button>
             </div>
@@ -116,7 +118,7 @@ export function AutomationDrawer({ open, product, accountLabel = '当前账号',
           <span>最近保存：{draft?.updatedAt ? formatTime(draft.updatedAt) : '未保存'} · 配置版本 v{draft?.version ?? 1}</span>
           <div>
             <button className="btn ghost" type="button" onClick={close} disabled={savePhase === 'saving'}>关闭</button>
-            <button className="btn primary" type="button" data-testid="save-automation" onClick={() => void save()} disabled={!draft || savePhase === 'saving'}>{savePhase === 'saving' ? '保存中…' : '保存并启用'}</button>
+            <button className="btn primary" type="button" data-testid="save-automation" onClick={() => void save()} disabled={!draft || savePhase === 'saving'}>{savePhase === 'saving' ? '保存中…' : '保存配置'}</button>
           </div>
         </footer>
       </aside>

@@ -1,10 +1,12 @@
 import type { ProductAssetVM, ProductCouponVM, ProductDraftInput, ProductDraftPatch, ProductFilters, ProductSkuVM, ProductStatus, ProductSyncResultVM, ProductVM, ProductsPageVM, XianyuItemDetailVM, XianyuItemImageVM, XianyuItemSellerVM } from './types';
 import type { ProductPostageMode, ProductPublishSpecOverride, ProductPublishSpecPreview, PublishAttachment } from './product-publish';
+import { fileFromDataUrl } from './product-publish';
 
 export interface ProductsApiTransport {
   get<T>(path: string): Promise<T>;
   post?<T>(path: string, body?: unknown, init?: RequestInit): Promise<T>;
   patch?<T>(path: string, body?: unknown, init?: RequestInit): Promise<T>;
+  delete?<T>(path: string, init?: RequestInit): Promise<T>;
 }
 
 export interface ProductsApi {
@@ -12,14 +14,15 @@ export interface ProductsApi {
   getDetail(productId: string): Promise<ProductVM>;
   getXianyuDetail(productId: string): Promise<XianyuItemDetailVM>;
   syncXianyuDetail(productId: string): Promise<XianyuItemDetailVM>;
+  deleteProduct(productId: string, options?: { idempotencyKey?: string }): Promise<void>;
   createDraft(input: ProductDraftInput, options?: { idempotencyKey?: string }): Promise<ProductVM>;
   updateDraft(productId: string, patch: ProductDraftPatch, options: { configVersion: number; idempotencyKey?: string }): Promise<ProductVM>;
   updateKnowledgeBase(productId: string, input: { accountId: string; knowledgeBase: string | null; configVersion: number; idempotencyKey?: string }): Promise<ProductVM>;
   generateKnowledgeBaseFromConversations(productId: string, input: { accountId: string; configVersion: number; idempotencyKey?: string }): Promise<ProductKnowledgeBaseActionVM>;
   optimizeKnowledgeBase(productId: string, input: { accountId: string; configVersion: number; idempotencyKey?: string }): Promise<ProductKnowledgeBaseActionVM>;
-  publishProduct(input: ProductPublishRequest, options?: { idempotencyKey?: string }): Promise<ProductPublishResultVM>;
+  publishProduct(input: ProductPublishRequest & { productId?: string; publishMode?: ProductPublishMode }, options?: { idempotencyKey?: string }): Promise<ProductPublishResultVM>;
   previewProduct(input: ProductPublishPreviewRequest, options?: { idempotencyKey?: string }): Promise<ProductPublishPreviewVM>;
-  optimizeDescription(input: { accountId: string; title: string; description: string }, options?: { idempotencyKey?: string }): Promise<{ description: string; provider: string; model: string }>;
+  optimizeDescription(input: { accountId: string; title: string; description: string }, options?: { idempotencyKey?: string }): Promise<{ description: string; title?: string; provider: string; model: string }>;
   syncFromXianyu(accountId: string, options?: { pageSize?: number; maxPages?: number; idempotencyKey?: string }): Promise<ProductSyncResultVM>;
 }
 
@@ -32,6 +35,9 @@ export interface ProductKnowledgeBaseActionVM {
   changed: boolean;
   model?: string;
 }
+
+/** create：即使商品已关联闲鱼也新建一个；不传则已关联时更新原商品。 */
+export type ProductPublishMode = 'create';
 
 export interface ProductPublishRequest {
   accountId: string;
@@ -71,6 +77,8 @@ export interface ProductPublishPreviewRequest {
 
 export interface ProductPublishResultVM {
   product: ProductVM;
+  /** updated：更新了原闲鱼商品（商品 ID 不变）；created：新建了一个闲鱼商品。 */
+  mode?: 'created' | 'updated';
   itemId: string;
   itemUrl: string;
   category: { catId: string; catName: string; channelCatId: string; tbCatId?: string };
@@ -117,6 +125,7 @@ interface ProductPayload {
 
 interface ProductPublishResultPayload {
   product: ProductPayload;
+  mode?: 'created' | 'updated';
   itemId: string;
   itemUrl: string;
   category: { catId: string; catName: string; channelCatId: string; tbCatId?: string };
@@ -378,7 +387,7 @@ function idempotencyKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function requireTransportMethod<T extends 'post' | 'patch'>(transport: ProductsApiTransport, method: T): NonNullable<ProductsApiTransport[T]> {
+function requireTransportMethod<T extends 'post' | 'patch' | 'delete'>(transport: ProductsApiTransport, method: T): NonNullable<ProductsApiTransport[T]> {
   const handler = transport[method];
   if (!handler) throw new Error(`PRODUCT_${method.toUpperCase()}_TRANSPORT_UNAVAILABLE`);
   return handler as NonNullable<ProductsApiTransport[T]>;
@@ -395,6 +404,7 @@ function toProductKnowledgeBaseAction(payload: ProductKnowledgeBaseActionPayload
     model: payload.model,
   };
 }
+
 
 export function createProductsApi(transport: ProductsApiTransport): ProductsApi {
   return {
@@ -470,6 +480,8 @@ export function createProductsApi(transport: ProductsApiTransport): ProductsApi 
       const post = requireTransportMethod(transport, 'post');
       const form = new FormData();
       form.set('accountId', input.accountId);
+      if (input.productId) form.set('productId', input.productId);
+      if (input.publishMode) form.set('publishMode', input.publishMode);
       form.set('title', input.title);
       form.set('description', input.description);
       form.set('categoryCode', input.categoryCode ?? '');
@@ -483,7 +495,9 @@ export function createProductsApi(transport: ProductsApiTransport): ProductsApi 
         form.set('location', JSON.stringify(input.location));
       }
       form.set('specOverrides', input.specOverrides?.length ? JSON.stringify(input.specOverrides) : '');
-      for (const attachment of input.attachments) if (attachment.file) form.append('images', attachment.file, attachment.file.name);
+      for (const attachment of input.attachments) { const file = attachment.file ?? fileFromDataUrl(attachment); if (file) form.append('images', file, file.name); }
+      const urlOnlyAttachments = input.attachments.filter((attachment) => !attachment.file && !attachment.dataUrl && typeof attachment.url === 'string' && /^https?:\/\//i.test(attachment.url));
+      if (urlOnlyAttachments.length) form.set('imageUrls', JSON.stringify(urlOnlyAttachments.map((attachment) => attachment.url)));
       const payload = await post<ProductPublishResultPayload | ApiEnvelope<ProductPublishResultPayload>>('/api/v1/products/publish', form, { headers: { 'Idempotency-Key': options.idempotencyKey ?? idempotencyKey('product-publish') } });
       const result = unwrapEnvelope(payload);
       return { ...result, product: toProductVM(result.product) };
@@ -494,7 +508,9 @@ export function createProductsApi(transport: ProductsApiTransport): ProductsApi 
       form.set('accountId', input.accountId);
       form.set('title', input.title);
       form.set('description', input.description);
-      for (const attachment of input.attachments) if (attachment.file) form.append('images', attachment.file, attachment.file.name);
+      for (const attachment of input.attachments) { const file = attachment.file ?? fileFromDataUrl(attachment); if (file) form.append('images', file, file.name); }
+      const urlOnlyAttachments = input.attachments.filter((attachment) => !attachment.file && !attachment.dataUrl && typeof attachment.url === 'string' && /^https?:\/\//i.test(attachment.url));
+      if (urlOnlyAttachments.length) form.set('imageUrls', JSON.stringify(urlOnlyAttachments.map((attachment) => attachment.url)));
       const payload = await post<ProductPublishPreviewPayload | ApiEnvelope<ProductPublishPreviewPayload>>('/api/v1/products/publish/preview', form, { headers: { 'Idempotency-Key': options.idempotencyKey ?? idempotencyKey('product-publish-preview') } });
       return unwrapEnvelope(payload);
     },
@@ -512,6 +528,10 @@ export function createProductsApi(transport: ProductsApiTransport): ProductsApi 
       }, { headers: { 'Idempotency-Key': options.idempotencyKey ?? idempotencyKey('product-sync') } });
       const result = unwrapEnvelope(payload);
       return { ...result, items: result.items.map(toProductVM) };
+    },
+    async deleteProduct(productId, options = {}) {
+      const del = requireTransportMethod(transport, 'delete');
+      await del(`/api/v1/products/${encodeURIComponent(productId)}`, { headers: { 'Idempotency-Key': options.idempotencyKey ?? idempotencyKey('product-delete') } });
     },
   };
 }
@@ -652,7 +672,7 @@ export function createMockProductsApi(seed: ProductVM[] = [
       };
       seed.push(product);
       const itemId = product.externalProductRef ?? `mock-item-${seed.length}`;
-      return { product, itemId, itemUrl: `https://www.goofish.com/item?id=${itemId}`, category: { catId: input.categoryCode ?? 'mock', catName: input.categoryCode ?? 'Mock', channelCatId: 'mock' }, postageMode: input.postageMode, imageUrls: input.attachments.map((attachment) => attachment.url), replay: { source: 'mock', steps: [] } };
+      return { product, mode: 'created' as const, itemId, itemUrl: `https://www.goofish.com/item?id=${itemId}`, category: { catId: input.categoryCode ?? 'mock', catName: input.categoryCode ?? 'Mock', channelCatId: 'mock' }, postageMode: input.postageMode, imageUrls: input.attachments.map((attachment) => attachment.url), replay: { source: 'mock', steps: [] } };
     },
     async previewProduct(input) {
       const category = input.title.includes('耳机') || input.description.includes('蓝牙')
@@ -671,6 +691,11 @@ export function createMockProductsApi(seed: ProductVM[] = [
     async syncFromXianyu(accountId) {
       const items = seed.filter((item) => item.accountId === accountId);
       return { syncRunId: `mock-sync-${Date.now()}`, accountId, fetchedCount: items.length, createdCount: 0, updatedCount: items.length, skippedLocalDraftCount: 0, hasMore: false, items };
+    },
+    async deleteProduct(productId) {
+      const index = seed.findIndex((item) => item.id === productId);
+      if (index < 0) throw new Error('PRODUCT_NOT_FOUND');
+      seed.splice(index, 1);
     },
   };
 }

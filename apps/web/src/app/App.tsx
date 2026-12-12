@@ -82,7 +82,7 @@ export default function App() {
   }, [sessionBoundary]);
   const authApi = useMemo(() => createAuthApi({ get: transport.get, post: transport.post }), [transport]);
   const accountsApi = useMemo(() => createAccountsApi({ get: transport.get, post: transport.post, delete: transport.delete }), [transport]);
-  const productsApi = useMemo(() => createProductsApi({ get: transport.get, post: transport.post, patch: transport.patch }), [transport]);
+  const productsApi = useMemo(() => createProductsApi({ get: transport.get, post: transport.post, patch: transport.patch, delete: transport.delete }), [transport]);
   const productAutomationApi = useMemo(() => !import.meta.env.PROD && import.meta.env.VITE_AUTOMATION_MODE === 'mock'
     ? createMockProductAutomationApi()
     : createProductAutomationApi({ get: transport.get, post: transport.post, patch: transport.patch }), [transport]);
@@ -220,7 +220,7 @@ export function renderAuthenticatedPage({ adminRole, page, accountsApi, products
     case 'messages':
       return <MessagesPage api={messagesApi} />;
     case 'workspace':
-      return <WorkspacePage api={workspaceApi} />;
+      return <WorkspacePage api={workspaceApi} onNavigate={onNavigate} />;
     case 'orders':
       return <OrdersPage api={ordersApi} />;
     case 'settings':

@@ -1,13 +1,22 @@
 import type { ProductRecord } from './domain.js';
 import { ServiceError, ProductService } from './services.js';
-import type { ModelClient } from './model-client.js';
+import type { ModelClient, ModelMessage } from './pi-runtime.js';
 import { XianyuMtopClient, type MtopResult } from './xianyu-mtop.js';
 
 export const PRODUCT_PUBLISH_API = 'mtop.idle.pc.idleitem.publish';
+/** 闲鱼网页版“编辑已有商品”：入参与发布一致，仅多一个 itemId（取自官方发布页脚本）。 */
+export const PRODUCT_EDIT_API = 'mtop.idle.pc.idleitem.edit';
+export const PRODUCT_EDIT_DETAIL_API = 'mtop.idle.pc.idleitem.editDetail';
 export const PRODUCT_PROPERTY_RECOMMEND_API = 'mtop.taobao.idle.kgraph.property.recommend';
+export const XIANYU_ITEM_NOT_FOUND = 'FAIL_BIZ_ITEM_NOT_FOUND';
 const DEFAULT_PUBLISH_CATEGORY = { catId: '50023914', catName: '电子资料', channelCatId: '202036301' } as const;
 
 export type ProductPostageMode = 'free' | 'distance' | 'fixed' | 'none';
+/**
+ * auto（默认）：商品已关联闲鱼商品且原商品仍存在时更新原商品，否则新建；
+ * create：即使已关联也新建一个闲鱼商品（原商品继续留在闲鱼上）。
+ */
+export type ProductPublishMode = 'auto' | 'create';
 
 export interface ProductPublishImageInput {
   filename: string;
@@ -33,6 +42,9 @@ export interface ProductPublishLocationInput {
 export interface ProductPublishInput {
   adminId: string;
   accountId: string;
+  /** 复用已有本地商品行发布/更新：不新建商品行，保留知识库与自动化配置。 */
+  productId?: string;
+  publishMode?: ProductPublishMode;
   title: string;
   description: string;
   categoryCode?: string;
@@ -88,6 +100,8 @@ export interface ProductPublishPreviewResult {
 
 export interface ProductPublishResult {
   product: ProductRecord;
+  /** updated：更新了原闲鱼商品（商品 ID 不变）；created：新建了一个闲鱼商品。 */
+  mode: 'created' | 'updated';
   itemId: string;
   itemUrl: string;
   category: { catId: string; catName: string; channelCatId: string; tbCatId?: string };
@@ -106,6 +120,41 @@ export interface ProductDescriptionOptimizeInput {
   description: string;
   requestId: string;
   traceId: string;
+}
+
+export interface ProductPublishImageFileInput { filename: string; contentType: string; data: Buffer }
+
+/** 重新上架场景：商品属性里存的是上次发布的闲鱼图片 URL（而非 base64）。
+ *  前端把这些 URL 随表单带上，由服务端代为下载后走统一上传链路。 */
+export async function fetchPublishImagesFromUrls(value: unknown, fetchImpl: typeof fetch = fetch): Promise<ProductPublishImageFileInput[]> {
+  let list: unknown = value;
+  // 表单字段以 JSON 字符串（或逗号分隔）传输，这里统一还原成数组。
+  if (typeof list === 'string') {
+    const trimmed = list.trim();
+    if (trimmed.startsWith('[')) {
+      try { list = JSON.parse(trimmed); } catch { list = trimmed.split(',').map((item) => item.trim()); }
+    } else if (trimmed.includes(',')) list = trimmed.split(',').map((item) => item.trim());
+    else list = trimmed ? [trimmed] : [];
+  }
+  const items = Array.isArray(list) ? list : list ? [list] : [];
+  const urls = items.map((item) => String(item ?? '').trim()).filter((url) => /^https?:\/\//i.test(url)).slice(0, 9);
+  const results = await Promise.all(urls.map(async (url, index): Promise<ProductPublishImageFileInput | undefined> => {
+    try {
+      const response = await fetchImpl(url, { headers: { referer: 'https://www.goofish.com/' }, signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) return undefined;
+      const contentType = (response.headers.get('content-type') ?? 'image/jpeg').split(';')[0].trim();
+      if (!contentType.startsWith('image/')) return undefined;
+      const data = Buffer.from(await response.arrayBuffer());
+      if (data.length === 0) return undefined;
+      const rawName = decodeURIComponent(url.split('/').pop()?.split('?')[0] || '');
+      const filename = /\.[a-z0-9]{2,5}$/i.test(rawName) ? rawName : `${rawName || `image-${index + 1}`}.jpg`;
+      return { filename, contentType, data };
+    } catch {
+      // 单张下载失败跳过，剩余图片继续；全部失败时发布校验会以“图片不足”报错。
+      return undefined;
+    }
+  }));
+  return results.filter((item): item is ProductPublishImageFileInput => Boolean(item));
 }
 
 export class ProductPublishService {
@@ -129,47 +178,111 @@ export class ProductPublishService {
 
   async publish(input: ProductPublishInput): Promise<ProductPublishResult> {
     validatePublishInput(input);
+    const target = await this.resolvePublishTarget(input);
     const prepared = await this.prepareRecommendation(input);
     const { uploaded, steps, category } = prepared;
     const normalizedCategoryPayload = applySpecOverrides(prepared.recommendation, input.specOverrides, category);
-
-    const publishResponse = await this.xianyu.callApi(input.adminId, input.accountId, PRODUCT_PUBLISH_API, '1.0', buildPublishPayload(input, uploaded, normalizedCategoryPayload, category), {
+    const requestParams = {
       spm_cnt: 'a21ybx.publish.0.0',
       spm_pre: 'a21ybx.home.sidebar.1.46413da6EPl7v5',
       log_id: '46413da6EPl7v5',
-    });
-    if (!publishResponse.success) throw externalPublishError(publishResponse, '闲鱼商品发布失败');
-    steps.push({ api: PRODUCT_PUBLISH_API, status: 'succeeded' });
-    const itemId = findStringDeep(publishResponse.response?.data, 'itemId', 'item_id', 'itemID', 'id') ?? findStringDeep(publishResponse.response, 'itemId', 'item_id', 'itemID');
+    };
+    const api = target.kind === 'edit' ? PRODUCT_EDIT_API : PRODUCT_PUBLISH_API;
+    // 官方网页编辑表单始终回传原商品所在地：用户没有重新选择地点时沿用，避免更新后所在地丢失。
+    const location = input.location ?? (target.kind === 'edit' ? target.address : undefined);
+    const payload = buildPublishPayload({ ...input, location }, uploaded, normalizedCategoryPayload, category);
+    const response = target.kind === 'edit'
+      // 官方网页编辑请求 = 发布入参 + itemId，并带上基础参数 quantity:"1"（非多规格商品固定 1 件，
+      // 已卖空的商品据此恢复为 1 件在售）。闲鱼对单个商品的业务拒绝（如该商品不支持网页编辑）
+      // 属于对象级结果，由页面直接提示，不记为账号异常。
+      ? await this.xianyu.callApi(input.adminId, input.accountId, api, '1.0', { ...payload, itemId: target.itemId, quantity: '1' }, requestParams, { expectedBusinessErrors: ['FAIL_BIZ'] })
+      : await this.xianyu.callApi(input.adminId, input.accountId, api, '1.0', payload, requestParams);
+    if (!response.success) throw externalPublishError(response, target.kind === 'edit' ? '闲鱼商品更新失败' : '闲鱼商品发布失败');
+    steps.push({ api, status: 'succeeded' });
+    const responseItemId = findStringDeep(response.response?.data, 'itemId', 'item_id', 'itemID', 'id') ?? findStringDeep(response.response, 'itemId', 'item_id', 'itemID');
+    // 更新原商品时目标 ID 已知，闲鱼未回传 ID 也不算失败；新建必须以闲鱼返回的 ID 为准。
+    const itemId = target.kind === 'edit' ? responseItemId || target.itemId : responseItemId;
     if (!itemId) throw new ServiceError(502, 'XIANYU_PUBLISH_RESULT_MISSING', '闲鱼发布成功但未返回商品 ID');
 
     const itemUrl = `https://www.goofish.com/item?id=${encodeURIComponent(itemId)}`;
     const imageUrls = uploaded.map((item) => item.url);
-    const product = await this.products.create({
-      adminId: input.adminId,
-      accountId: input.accountId,
-      externalProductRef: itemId,
-      title: input.title.trim(),
-      description: input.description.trim(),
-      categoryCode: input.categoryCode ?? category.catId,
-      priceMinor: input.priceMinor,
-      status: 'published',
-      attributesJson: {
-        publish: {
-          originalPriceMinor: input.originalPriceMinor,
-          postageMode: input.postageMode,
-          postageMinor: input.postageMinor,
-          location: locationLabel(input.location),
-          imageUrls,
-          category,
-          replaySteps: steps,
-        },
+    const publishAttributes = {
+      publish: {
+        originalPriceMinor: input.originalPriceMinor,
+        postageMode: input.postageMode,
+        postageMinor: input.postageMinor,
+        location: locationLabel(location),
+        imageUrls,
+        category,
+        replaySteps: steps,
       },
-      requestId: input.requestId,
-      traceId: input.traceId,
-    });
-    await this.audit({ actorId: input.adminId, action: 'product.published', targetRef: product.id, requestId: input.requestId, traceId: input.traceId, accountId: input.accountId, payload: { itemId, itemUrl, priceMinor: input.priceMinor, postageMode: input.postageMode, imageCount: imageUrls.length, replaySteps: steps } });
-    return { product, itemId, itemUrl, category, postageMode: input.postageMode, imageUrls, replay: { source: 'reference-project', steps } };
+    };
+    const existing = target.product;
+    let product: ProductRecord;
+    if (existing) {
+      // 复用已有商品行（回填/保留闲鱼编号、置为 published），保留知识库等既有数据，
+      // 避免"草稿 + 发布副本"双行重复。
+      product = await this.products.update({
+        adminId: input.adminId,
+        productId: existing.id,
+        accountId: input.accountId,
+        expectedConfigVersion: existing.configVersion,
+        patch: {
+          externalProductRef: itemId,
+          title: input.title.trim(),
+          description: input.description.trim(),
+          categoryCode: input.categoryCode ?? category.catId,
+          priceMinor: input.priceMinor,
+          status: 'published',
+          attributes: publishAttributes,
+        },
+        requestId: input.requestId,
+        traceId: input.traceId,
+      });
+    } else {
+      product = await this.products.create({
+        adminId: input.adminId,
+        accountId: input.accountId,
+        externalProductRef: itemId,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        categoryCode: input.categoryCode ?? category.catId,
+        priceMinor: input.priceMinor,
+        status: 'published',
+        attributesJson: publishAttributes,
+        requestId: input.requestId,
+        traceId: input.traceId,
+      });
+    }
+    const mode = target.kind === 'edit' ? 'updated' : 'created';
+    await this.audit({ actorId: input.adminId, action: 'product.published', targetRef: product.id, requestId: input.requestId, traceId: input.traceId, accountId: input.accountId, payload: { itemId, itemUrl, mode, previousItemId: mode === 'created' && existing?.externalProductRef && existing.externalProductRef !== itemId ? existing.externalProductRef : undefined, priceMinor: input.priceMinor, postageMode: input.postageMode, imageCount: imageUrls.length, replaySteps: steps } });
+    return { product, mode, itemId, itemUrl, category, postageMode: input.postageMode, imageUrls, replay: { source: 'reference-project', steps } };
+  }
+
+  /**
+   * 决定这次发布是“更新原闲鱼商品”还是“新建”：
+   * 已关联闲鱼商品的商品行默认走更新（商品 ID 不变，不会在闲鱼上多出一个新商品）。
+   */
+  private async resolvePublishTarget(input: ProductPublishInput): Promise<
+    | { kind: 'edit'; itemId: string; product: ProductRecord; address?: ProductPublishLocationInput }
+    | { kind: 'create'; product?: ProductRecord }
+  > {
+    if (!input.productId) return { kind: 'create' };
+    const existing = await this.products.get(input.adminId, input.productId);
+    if (existing.accountId !== input.accountId) throw new ServiceError(403, 'FORBIDDEN', 'account scope required');
+    if (input.publishMode === 'create') return { kind: 'create', product: existing };
+    const itemId = existing.externalProductRef?.trim();
+    if (!itemId) return { kind: 'create', product: existing };
+    // 先确认原商品仍在，避免图片全部上传完才发现无法更新；商品已删除属于预期内的对象状态，
+    // 不计入账号健康。
+    const detail = await this.xianyu.callApi(input.adminId, input.accountId, PRODUCT_EDIT_DETAIL_API, '1.0', { itemId }, { spm_cnt: 'a21ybx.publish.0.0' }, { expectedBusinessErrors: [XIANYU_ITEM_NOT_FOUND] });
+    if (!detail.success) {
+      if (businessErrorCode(detail) === XIANYU_ITEM_NOT_FOUND) {
+        throw new ServiceError(409, 'XIANYU_EDIT_TARGET_MISSING', '原闲鱼商品已不存在（找不到该商品），无法更新。可改为重新发布为新商品。', { errorCode: XIANYU_ITEM_NOT_FOUND, itemId });
+      }
+      throw externalPublishError(detail, '闲鱼商品更新失败');
+    }
+    return { kind: 'edit', itemId, product: existing, address: existingItemAddress(record(detail.response?.data).itemAddrDTO) };
   }
 
   private async prepareRecommendation(input: ProductPublishInput | ProductPublishPreviewInput): Promise<{
@@ -199,22 +312,59 @@ export class ProductPublishService {
     return { uploaded, recommendation: normalizedCategoryPayload, category, steps };
   }
 
-  async optimizeDescription(input: ProductDescriptionOptimizeInput): Promise<{ description: string; provider: string; model: string }> {
+  async optimizeDescription(input: ProductDescriptionOptimizeInput): Promise<{ description: string; title?: string; provider: string; model: string }> {
     const title = input.title.trim();
     const description = input.description.trim();
     if (!title && !description) throw new ServiceError(422, 'VALIDATION_FAILED', 'title or description is required');
     const client = await this.resolveModelClient(input.adminId, input.accountId);
     if (!client) throw new ServiceError(409, 'MODEL_PROVIDER_NOT_CONFIGURED', '请先在配置页设置当前账号的模型 Provider');
-    const result = await client.complete({
-      messages: [
-        { role: 'system', content: '你是闲鱼商品文案编辑。只输出可直接发布的中文商品描述，不要解释过程，不要虚构参数；保留用户提供的事实，补齐卖点、成色、适用场景和发货说明，控制在 2000 字以内。' },
-        { role: 'user', content: `商品标题：${title}\n当前描述：${description || '暂无'}\n请优化成自然、可信、适合闲鱼发布的商品描述。` },
-      ],
-    });
-    const optimized = result.content.trim();
+    const baseMessages: ModelMessage[] = [
+      { role: 'system', content: '你是闲鱼商品文案编辑。只输出一个 JSON 对象，禁止解释过程、禁止 Markdown 代码块、禁止在 JSON 前后添加任何文字。输出格式示例：{"title":"初高中语文全套视频课件","description":"全新全套，拍下秒发网盘链接，含售后答疑。"}。title 规则：不超过 30 个字（含标点），保留核心卖点关键词，自然易读不堆砌；description 规则：可直接发布的中文商品描述，不虚构参数，保留用户提供的事实，补齐卖点、成色、适用场景和发货说明，控制在 2000 字以内。' },
+      { role: 'user', content: `商品标题：${title || '暂无'}\n当前描述：${description || '暂无'}\n请同时优化标题与商品描述，并按要求返回 JSON。` },
+    ];
+    let result = await client.complete({ messages: baseMessages });
+    let optimized = result.content.trim();
+    let parsed = parseJsonObject(optimized);
+    if (!parsed || typeof parsed.title !== 'string') {
+      // 部分 chat 模型不遵循 JSON 指令：带着上一次输出重试一次，明确只收 JSON。
+      result = await client.complete({
+        messages: [
+          ...baseMessages,
+          { role: 'assistant', content: optimized.slice(0, 2000) },
+          { role: 'user', content: '你上一次的输出不符合要求。请重新只输出一个 JSON 对象：{"title":"不超过30字的标题","description":"优化后的描述"}，不要输出任何其他文字或代码块标记。' },
+        ],
+      });
+      optimized = result.content.trim();
+      parsed = parseJsonObject(optimized);
+    }
     if (!optimized) throw new ServiceError(502, 'MODEL_PROVIDER_EMPTY', '模型未返回可用文案');
-    await this.audit({ actorId: input.adminId, action: 'product.publish.description_optimized', requestId: input.requestId, traceId: input.traceId, accountId: input.accountId, payload: { title, inputLength: description.length, outputLength: optimized.length, model: result.model } });
-    return { description: optimized.slice(0, 2000), provider: 'configured', model: result.model };
+    const optimizedTitle = clampXianyuTitle(typeof parsed?.title === 'string' ? parsed.title.trim() : '');
+    const optimizedDescription = (typeof parsed?.description === 'string' && parsed.description.trim()) || optimized;
+    await this.audit({ actorId: input.adminId, action: 'product.publish.description_optimized', requestId: input.requestId, traceId: input.traceId, accountId: input.accountId, payload: { title, inputLength: description.length, outputLength: optimizedDescription.length, model: result.model, titleGenerated: Boolean(optimizedTitle) } });
+    return {
+      description: optimizedDescription.slice(0, 2000),
+      ...(optimizedTitle ? { title: optimizedTitle } : {}),
+      provider: 'configured',
+      model: result.model,
+    };
+  }
+}
+
+function clampXianyuTitle(title: string): string {
+  const characters = Array.from(title.trim());
+  return characters.length > 30 ? characters.slice(0, 30).join('') : characters.join('');
+}
+
+function parseJsonObject(content: string): Record<string, unknown> | undefined {
+  const normalized = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const start = normalized.indexOf('{');
+  const end = normalized.lastIndexOf('}');
+  if (start < 0 || end <= start) return undefined;
+  try {
+    const parsed = JSON.parse(normalized.slice(start, end + 1)) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -457,6 +607,29 @@ function categoryFromCards(payload: Record<string, unknown>): { catId: string; c
 function externalPublishError(result: Pick<MtopResult, 'accountInvalid' | 'errorCode' | 'message'>, fallback: string): ServiceError {
   if (result.accountInvalid) return new ServiceError(409, 'ACCOUNT_REAUTH_REQUIRED', result.message ?? fallback, { errorCode: result.errorCode });
   return new ServiceError(502, 'XIANYU_PUBLISH_FAILED', result.message ?? fallback, { errorCode: result.errorCode });
+}
+
+/** 官方网页编辑表单只回传原商品所在地的这几个字段（area/city/divisionId/gps/poiId/poiName/prov）。
+ *  全部为空时返回 undefined，与新建发布保持一致（不发送 itemAddrDTO）。 */
+function existingItemAddress(value: unknown): ProductPublishLocationInput | undefined {
+  const source = record(value);
+  const text = (key: string) => stringValue(source[key]);
+  const [latitude, longitude] = text('gps').split(',').map(Number);
+  const address: ProductPublishLocationInput = {
+    area: text('area'),
+    city: text('city'),
+    divisionId: text('divisionId'),
+    ...(Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : {}),
+    poiId: text('poiId'),
+    poiName: text('poiName'),
+    province: text('prov'),
+  };
+  return Object.values(address).some((item) => item !== undefined && item !== '') ? address : undefined;
+}
+
+/** MTOP 业务错误形如 `FAIL_BIZ_ITEM_NOT_FOUND::找不到该商品`，取 `::` 前的错误码。 */
+function businessErrorCode(result: Pick<MtopResult, 'message'>): string {
+  return String(result.message ?? '').split('::', 1)[0] ?? '';
 }
 
 function findStringDeep(root: unknown, ...keys: string[]): string | undefined {

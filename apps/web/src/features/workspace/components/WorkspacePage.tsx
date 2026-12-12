@@ -2,6 +2,7 @@ import { AccountContextState } from '../../../app/AccountContextState';
 import { Form } from '../../../shared/ui/Form';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useAccountContext } from '../../../app/account-context';
+import type { PageKey } from '../../../app/navigation';
 import { isWorkspaceRunActive, isWorkspaceRunReconnectable, useWorkspaceController } from '../controller';
 import { buildWorkspaceMessages } from '../messages';
 import { extractLatestWorkspacePlan } from '../plan';
@@ -16,7 +17,7 @@ import { buildWorkspaceActivityItems, isLowSignalSummary, isMeaningfulToolDetail
 import { WorkspacePlanCard } from './WorkspacePlanCard';
 import './workspace.css';
 
-export interface WorkspacePageProps { api: WorkspaceApi; }
+export interface WorkspacePageProps { api: WorkspaceApi; onNavigate?: (page: PageKey) => void; }
 const terminalStatuses = new Set<WorkspaceRunStatus>(['succeeded', 'partially_succeeded', 'failed', 'cancelled', 'expired']);
 const COMPOSER_MIN_HEIGHT = 48;
 const COMPOSER_MAX_HEIGHT = 120;
@@ -54,7 +55,7 @@ export function shouldUseWorkspaceDraftMode(draftMode: boolean, phase: Workspace
   return draftMode || (phase === 'empty' && sessionCount === 0 && !search.trim());
 }
 
-export function WorkspacePage({ api }: WorkspacePageProps) {
+export function WorkspacePage({ api, onNavigate }: WorkspacePageProps) {
   const { currentAccountId, currentAccount, accountsLoading, accountsError } = useAccountContext();
   const controller = useWorkspaceController({ api, accountId: currentAccountId });
   const { state, search, markSessionViewed } = controller;
@@ -173,7 +174,7 @@ export function WorkspacePage({ api }: WorkspacePageProps) {
               <aside className="workspace-sidebar">
                 <section className="card workspace-sessions-panel"><div className="workspace-panel-head"><div><h2>会话</h2><p>{state.sessions.length} 个工作区会话</p></div><Button variant="primary" type="button" onClick={startDraft}>新建会话</Button></div><SearchField className="workspace-search" value={search} onChange={(event) => controller.setSearch(event.target.value)} onClear={() => controller.setSearch('')} clearable placeholder="搜索会话" aria-label="搜索会话" /><div className="workspace-session-list">{state.phase === 'loading' && visibleSessions.length === 0 && <div className="workspace-list-state">正在加载会话…</div>}{state.phase !== 'loading' && visibleSessions.length === 0 && <div className="workspace-list-state">{state.sessions.length ? '没有匹配的会话' : '还没有会话，输入指令即可自动创建'}</div>}{visibleSessions.map((session) => { const sessionRunStatus = session.id === state.activeSessionId ? (currentRun?.status ?? session.runStatus) : session.runStatus; return <SessionRow key={session.id} session={session} active={!isDraftMode && session.id === state.activeSessionId} running={Boolean(sessionRunStatus && !terminalStatuses.has(sessionRunStatus))} unread={state.unreadSessionIds.includes(session.id)} busy={state.submitting} onSwitch={() => { setDraftMode(false); if (session.status === 'active') void controller.switchSession(session.id); }} onDelete={() => setDeleteTarget(session)} />; })}</div></section>
               </aside>
-              <section className={`card workspace-thread${currentRun?.status === 'waiting_confirmation' ? ' is-confirmation' : ''}`} aria-label="Workspace 对话"><header className="workspace-thread-header"><div><p className="eyebrow">连续对话</p><h2>{isDraftMode ? '新会话' : activeSessionDisplayTitle ?? '选择活跃会话'}</h2><p>{currentRun ? `${messages.length} 条消息 · Run 创建于 ${formatTime(currentRun.createdAt)}` : isDraftMode ? '输入第一条消息后，会自动创建会话并生成标题。' : '提交 Run 后，这里会展示连续的 Agent 消息流。'}</p></div><div className="workspace-thread-meta">{currentRun && <span className={`workspace-status workspace-status-${statusTone(currentRun.status)}`}>{statusLabel(currentRun.status)}</span>}<span className={`workspace-connection workspace-connection-${state.connection}`}><span />{state.connection === 'connected' ? '实时' : state.connection === 'reconnecting' ? '重连中' : state.connection === 'connecting' ? '连接中' : '离线'}</span>{currentRun && isWorkspaceRunReconnectable(currentRun.status) && (state.connection !== 'connected' || currentRun.status === 'failed') && <button className="btn ghost workspace-reconnect-button" type="button" onClick={() => void controller.reconnectRun()}>重连</button>}</div></header>{currentPlan && <WorkspacePlanCard plan={currentPlan} />}<div ref={messageStreamRef} data-testid="workspace-message-stream" className={`workspace-message-stream${hasStreamContent ? '' : ' is-empty'}`}>{!isDraftMode && state.conversationLoading ? <WorkspaceConversationLoading /> : messages.length ? <MessageStream messages={messages} expandedTrace={expandedTrace} onToggleTrace={(id) => setExpandedTrace((current) => current === id ? null : id)} /> : <WorkspaceState title={isDraftMode ? '开始一段新对话' : '等待首条 Run'} message={isDraftMode ? '在下方输入消息，系统会自动创建会话。' : activeSession ? '在下方输入一条指令，开始受控执行。' : '请从左侧选择一个活跃会话。'} compact />}{showConfirmation && <WorkspaceConfirmationCard run={currentRun!} accountName={currentAccount?.displayName ?? '闲鱼账号 A'} confirmation={state.confirmation!} actionSubmitting={state.actionSubmitting} onConfirm={() => void controller.confirmRun()} onCancel={() => void controller.cancelRun()} />}{showOutbox && <WorkspaceOutboxPanel items={state.outbox} actionSubmitting={state.actionSubmitting} onRetry={() => void controller.retryRun()} />}</div><Form className="workspace-composer workspace-composer-docked" onSubmit={submitRun}>
+              <section className={`card workspace-thread${currentRun?.status === 'waiting_confirmation' ? ' is-confirmation' : ''}`} aria-label="Workspace 对话"><header className="workspace-thread-header"><div><p className="eyebrow">连续对话</p><h2>{isDraftMode ? '新会话' : activeSessionDisplayTitle ?? '选择活跃会话'}</h2><p>{currentRun ? `${messages.length} 条消息 · Run 创建于 ${formatTime(currentRun.createdAt)}` : isDraftMode ? '输入第一条消息后，会自动创建会话并生成标题。' : '提交 Run 后，这里会展示连续的 Agent 消息流。'}</p></div><div className="workspace-thread-meta">{currentRun && <span className={`workspace-status workspace-status-${statusTone(currentRun.status)}`}>{statusLabel(currentRun.status)}</span>}<span className={`workspace-connection workspace-connection-${state.connection}`}><span />{workspaceConnectionLabel(state.connection, Boolean(currentRun && isWorkspaceRunActive(currentRun.status)))}</span>{currentRun && isWorkspaceRunReconnectable(currentRun.status) && (state.connection !== 'connected' || currentRun.status === 'failed') && <button className="btn ghost workspace-reconnect-button" type="button" onClick={() => void controller.reconnectRun()}>重连</button>}</div></header>{currentPlan && <WorkspacePlanCard plan={currentPlan} />}<div ref={messageStreamRef} data-testid="workspace-message-stream" className={`workspace-message-stream${hasStreamContent ? '' : ' is-empty'}`}>{!isDraftMode && state.conversationLoading ? <WorkspaceConversationLoading /> : messages.length ? <MessageStream messages={messages} expandedTrace={expandedTrace} onToggleTrace={(id) => setExpandedTrace((current) => current === id ? null : id)} /> : <WorkspaceState title={isDraftMode ? '开始一段新对话' : '等待首条 Run'} message={isDraftMode ? '在下方输入消息，系统会自动创建会话。' : activeSession ? '在下方输入一条指令，开始受控执行。' : '请从左侧选择一个活跃会话。'} compact />}{showConfirmation && <WorkspaceConfirmationCard run={currentRun!} accountName={currentAccount?.displayName ?? '闲鱼账号 A'} confirmation={state.confirmation!} actionSubmitting={state.actionSubmitting} onConfirm={() => void controller.confirmRun()} onCancel={() => void controller.cancelRun()} />}{showOutbox && <WorkspaceOutboxPanel items={state.outbox} actionSubmitting={state.actionSubmitting} onRetry={() => void controller.retryRun()} />}</div><Form className="workspace-composer workspace-composer-docked" onSubmit={submitRun}>
                 {pendingAttachments.length > 0 && <div className="workspace-inline-attachments" aria-label="待发送附件">
                   {pendingAttachments.map((attachment, index) => <div key={attachment.id} className={`workspace-inline-attachment workspace-inline-attachment-${attachment.kind}`}>
                     {attachment.kind === 'image'
@@ -189,7 +190,7 @@ export function WorkspacePage({ api }: WorkspacePageProps) {
               </Form>{attachmentPreviewUrl && <div className="workspace-image-lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={() => setAttachmentPreviewUrl(null)}><div className="workspace-lightbox-content" onClick={(event) => event.stopPropagation()}><button className="workspace-lightbox-close" type="button" aria-label="关闭图片预览" onClick={() => setAttachmentPreviewUrl(null)}>×</button><img src={attachmentPreviewUrl} alt="待发送图片大图预览" /></div></div>}</section>
             </div>
           </div>
-          <nav className="workspace-mobile-nav" aria-label="移动端导航"><button type="button">⌂<span>首页</span></button><button className="active" type="button">▣<span>Workspace</span></button><button type="button">✉<span>消息</span></button><button type="button">⚙<span>设置</span></button></nav>
+          <nav className="workspace-mobile-nav" aria-label="移动端导航"><button type="button" onClick={() => onNavigate?.("dashboard")}>⌂<span>首页</span></button><button className="active" type="button" onClick={() => onNavigate?.("workspace")}>▣<span>Workspace</span></button><button type="button" onClick={() => onNavigate?.("messages")}>✉<span>消息</span></button><button type="button" onClick={() => onNavigate?.("settings")}>⚙<span>设置</span></button></nav>
         </div>}
     {deleteTarget && <WorkspaceDeleteSessionModal session={deleteTarget} submitting={state.submitting} onClose={() => { if (!state.submitting) setDeleteTarget(null); }} onConfirm={() => { void controller.deleteSession(deleteTarget.id).then((result) => { if (result) setDeleteTarget(null); }); }} />}
   </section>;
@@ -423,4 +424,12 @@ function WorkspaceState({ title, message, action, compact = false }: { title: st
 
 function WorkspaceConversationLoading() {
   return <div className="workspace-state workspace-conversation-loading compact" role="status" aria-live="polite"><span className="workspace-detail-spinner" aria-hidden="true" /><strong>正在加载会话详情</strong><span>正在读取会话消息和执行记录…</span></div>;
+}
+
+export function workspaceConnectionLabel(connection: 'connected' | 'reconnecting' | 'connecting' | 'closed' | 'idle', runActive: boolean): string {
+  if (connection === 'connected') return '实时';
+  if (connection === 'reconnecting') return '重连中';
+  if (connection === 'connecting') return '连接中';
+  if (connection === 'closed') return runActive ? '离线' : '空闲';
+  return '待命';
 }

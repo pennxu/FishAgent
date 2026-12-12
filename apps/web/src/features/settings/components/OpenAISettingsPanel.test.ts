@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { connectivityLabel, connectivitySummary, normalizeModelOptions, reasoningOptionsFor } from './OpenAISettingsPanel';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { OpenAIEnvFallbackCard, connectivityLabel, connectivitySummary, normalizeModelOptions, reasoningOptionsFor } from './OpenAISettingsPanel';
 
 const settingsDir = dirname(fileURLToPath(import.meta.url));
 
@@ -69,5 +71,18 @@ describe('OpenAI settings model controls', () => {
     expect(baseUrlIndex).toBeGreaterThan(providerIndex);
     expect(apiKeyIndex).toBeGreaterThan(baseUrlIndex);
     expect(modelIndex).toBeGreaterThan(apiKeyIndex);
+  });
+});
+
+describe('OpenAIEnvFallbackCard', () => {
+  it('renders the env model fallback with masked key and no secret material', () => {
+    const html = renderToStaticMarkup(createElement(OpenAIEnvFallbackCard, {
+      fallback: { provider: 'zhipu', base_url: 'https://open.bigmodel.cn/api/coding/paas/v4/chat/completions', model: 'glm-4.6', wire_api: 'chat', api_key_hint: '***efgh' },
+    }));
+    expect(html).toContain('环境变量兜底配置');
+    expect(html).toContain('glm-4.6');
+    expect(html).toContain('open.bigmodel.cn');
+    expect(html).toContain('***efgh');
+    expect(html).toContain('chat');
   });
 });

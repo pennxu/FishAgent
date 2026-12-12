@@ -600,6 +600,18 @@ export class PostgresStore implements Store {
     return result.rows[0] ? this.toProductAutomation(result.rows[0]) : undefined;
   }
 
+  async listProductAutomations(adminId: string, accountId: string): Promise<ProductAutomationConfigRecord[]> {
+    const result = await this.pool.query(`select ac.*
+      from products.automation_configs ac
+      join products.products p on p.id = ac.product_id
+      where p.account_id=$1
+        and exists (select 1 from auth.account_scopes scope
+          where scope.account_id=p.account_id and scope.admin_id=$2 and scope.status='active'
+            and (scope.expires_at is null or scope.expires_at>now()))
+      order by ac.product_id`, [accountId, adminId]);
+    return result.rows.map((row) => this.toProductAutomation(row));
+  }
+
   async updateProductAutomation(input: { adminId: string; productId: string; expectedConfigVersion: number; config: ProductAutomationConfig; configDigest: string; syncCouponBindings?: boolean }): Promise<ProductAutomationConfigRecord | undefined> {
     const client = await this.pool.connect();
     try {
@@ -1173,11 +1185,44 @@ export class PostgresStore implements Store {
     if (input.patch.defaultReplyTemplate !== undefined) add('default_reply_template', input.patch.defaultReplyTemplate);
     if (input.patch.knowledgeBase !== undefined) add('knowledge_base', input.patch.knowledgeBase);
     if (input.patch.priceMinor !== undefined) add('price_minor', input.patch.priceMinor);
+    if (input.patch.externalProductRef !== undefined) add('external_product_ref', input.patch.externalProductRef || null);
+    if (input.patch.status !== undefined) add('status', input.patch.status);
     if (fields.length === 0) throw new Error('PRODUCT_PATCH_EMPTY');
     fields.push('config_version=config_version+1', 'updated_at=now()');
     const result = await this.pool.query(`update products.products set ${fields.join(', ')} where id=$1 and config_version=$2 returning *`, values);
     if (!result.rows[0]) throw new Error('PRODUCT_VERSION_CONFLICT');
     return this.getProduct(input.adminId, input.productId);
+  }
+
+  async deleteProduct(adminId: string, productId: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      const product = await client.query(`select p.id, p.account_id
+        from products.products p
+        where p.id=$1 and exists (
+          select 1 from auth.account_scopes scope
+          where scope.account_id=p.account_id and scope.admin_id=$2 and scope.status='active'
+            and (scope.expires_at is null or scope.expires_at>now())
+        ) for update`, [productId, adminId]);
+      if (!product.rows[0]) { await client.query('rollback'); return false; }
+      // Bump versions of batches whose bindings will disappear, mirroring the
+      // automation binding sync, so cached readers observe the change.
+      await client.query(`update coupons.coupon_batches b set version=b.version+1, updated_at=now()
+        where b.id in (select coupon_batch_id from coupons.coupon_bindings where product_id=$1)`, [productId]);
+      // Remove child rows explicitly; the RESTRICT foreign keys remain the
+      // safety net for any future product-referencing table.
+      await client.query('delete from products.automation_configs where product_id=$1', [productId]);
+      await client.query('delete from coupons.coupon_bindings where product_id=$1', [productId]);
+      await client.query('delete from products.product_skus where product_id=$1', [productId]);
+      await client.query('delete from products.asset_refs where product_id=$1', [productId]);
+      const deleted = await client.query('delete from products.products where id=$1', [productId]);
+      await client.query('commit');
+      return (deleted.rowCount ?? 0) > 0;
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally { client.release(); }
   }
 
   async upsertExternalProduct(input: { adminId: string; accountId: string; item: XianyuProductItem; syncedAt: string }): Promise<ProductUpsertResult> {

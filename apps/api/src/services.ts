@@ -435,6 +435,21 @@ export class ProductService {
     return product;
   }
 
+  async delete(input: { adminId: string; productId: string; requestId: string; traceId: string }): Promise<{ id: string }> {
+    if (!isUuid(input.productId)) throw new ServiceError(404, 'NOT_FOUND', 'product not found');
+    const product = await this.store.getProduct(input.adminId, input.productId);
+    if (!product) throw new ServiceError(404, 'NOT_FOUND', 'product not found');
+    let deleted: boolean;
+    try {
+      deleted = await this.store.deleteProduct(input.adminId, input.productId);
+    } catch (error) {
+      throw mapProductStoreError(error);
+    }
+    if (!deleted) throw new ServiceError(404, 'NOT_FOUND', 'product not found');
+    await this.audit({ actorId: input.adminId, action: 'product.deleted', targetRef: product.id, requestId: input.requestId, traceId: input.traceId, payload: { accountId: product.accountId, title: product.title, externalProductRef: product.externalProductRef, status: product.status }, accountId: product.accountId });
+    return { id: product.id };
+  }
+
   async create(input: { adminId: string; accountId: string; externalProductRef?: string; title: unknown; description?: unknown; categoryCode?: unknown; attributesJson?: unknown; defaultReplyTemplate?: unknown; knowledgeBase?: unknown; priceMinor?: unknown; status?: ProductRecord['status']; requestId: string; traceId: string }): Promise<ProductRecord> {
     if (!isUuid(input.accountId) || !(await this.store.hasAccountScope(input.adminId, input.accountId))) throw new ServiceError(403, 'FORBIDDEN', 'account scope required');
     const normalized = validateProductWrite(input, false);
@@ -548,6 +563,14 @@ function validateProductWrite(input: Record<string, unknown>, patch: boolean): P
     if (typeof input.categoryCode === 'string' && input.categoryCode.trim().length > 64) throw new ServiceError(422, 'VALIDATION_FAILED', 'categoryCode must be at most 64 characters');
     result.categoryCode = input.categoryCode === null ? null : (input.categoryCode.trim() || null);
   }
+  if (patch && Object.prototype.hasOwnProperty.call(input, 'externalProductRef') && input.externalProductRef !== undefined) {
+    if (typeof input.externalProductRef !== 'string' || input.externalProductRef.trim().length > 64) throw new ServiceError(422, 'VALIDATION_FAILED', 'externalProductRef must be a string of at most 64 characters');
+    result.externalProductRef = input.externalProductRef.trim();
+  }
+  if (patch && Object.prototype.hasOwnProperty.call(input, 'status') && input.status !== undefined) {
+    if (!['draft', 'ready', 'publishing', 'published', 'failed', 'archived'].includes(String(input.status))) throw new ServiceError(422, 'VALIDATION_FAILED', 'invalid product status');
+    result.status = input.status as ProductPatch['status'];
+  }
   if (Object.prototype.hasOwnProperty.call(input, 'attributesJson') && input.attributesJson !== undefined) {
     if (!input.attributesJson || typeof input.attributesJson !== 'object' || Array.isArray(input.attributesJson)) throw new ServiceError(422, 'VALIDATION_FAILED', 'attributesJson must be an object');
     result.attributes = { ...(input.attributesJson as Record<string, unknown>) };
@@ -574,6 +597,7 @@ function mapProductStoreError(error: unknown): ServiceError {
   if (code === 'ACCOUNT_SCOPE_FORBIDDEN') return new ServiceError(403, 'FORBIDDEN', 'account scope required');
   if (code === 'PRODUCT_VERSION_CONFLICT') return new ServiceError(409, 'PRODUCT_VERSION_CONFLICT', 'product config version conflict');
   if (code === 'PRODUCT_DUPLICATE' || (error as { code?: string })?.code === '23505') return new ServiceError(409, 'CONFLICT', 'product already exists');
+  if ((error as { code?: string })?.code === '23503') return new ServiceError(409, 'CONFLICT', 'product is still referenced by other records');
   if (code === 'PRODUCT_PATCH_EMPTY') return new ServiceError(422, 'VALIDATION_FAILED', 'product patch must contain at least one editable field');
   if (error instanceof ServiceError) return error;
   throw error;

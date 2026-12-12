@@ -86,6 +86,8 @@ export interface ProductPublishImageMeta {
   name: string;
   mimeType: string;
   size?: number;
+  dataUrl?: string;
+  url?: string;
 }
 
 export interface ProductPublishMeta {
@@ -97,7 +99,7 @@ export interface ProductPublishMeta {
 }
 
 export interface ProductMutationError {
-  code: 'FORBIDDEN' | 'VERSION_CONFLICT' | 'VALIDATION_FAILED' | 'NETWORK_ERROR' | 'ACCOUNT_REAUTH_REQUIRED' | 'SYNC_FAILED' | 'UNKNOWN';
+  code: 'FORBIDDEN' | 'VERSION_CONFLICT' | 'VALIDATION_FAILED' | 'NETWORK_ERROR' | 'ACCOUNT_REAUTH_REQUIRED' | 'SYNC_FAILED' | 'NOT_FOUND' | 'CONFLICT' | 'EDIT_TARGET_MISSING' | 'UNKNOWN';
   message: string;
   retryable: boolean;
   reason?: 'SLIDER_VALIDATION' | 'REAUTH';
@@ -128,7 +130,7 @@ export interface ProductsPageVM {
 export type ProductsLoadPhase = 'idle' | 'loading' | 'success' | 'empty' | 'error' | 'forbidden';
 
 export interface ProductsLoadError {
-  code: 'FORBIDDEN' | 'NOT_FOUND' | 'NETWORK_ERROR' | 'ACCOUNT_REAUTH_REQUIRED' | 'UNKNOWN';
+  code: 'FORBIDDEN' | 'NOT_FOUND' | 'NETWORK_ERROR' | 'ACCOUNT_REAUTH_REQUIRED' | 'NOT_LINKED' | 'UNKNOWN';
   message: string;
   retryable: boolean;
   reason?: 'SLIDER_VALIDATION' | 'REAUTH';

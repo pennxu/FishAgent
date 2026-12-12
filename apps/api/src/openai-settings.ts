@@ -362,6 +362,34 @@ export function redactedRuntimeConfigs(configs: OpenAIResolvedConfig[]): OpenAIC
   return configs.map(({ apiKey: _apiKey, ...view }) => view);
 }
 
+export interface EnvModelFallbackView {
+  provider: string;
+  base_url: string;
+  model: string;
+  wire_api: string;
+  api_key_hint: string;
+}
+
+/**
+ * Settings-page projection of the process-level model configuration from
+ * environment variables. Persisted per-account configs always take precedence;
+ * this fallback is what Workspace and Auto Reply use while no config is saved.
+ * The API key is masked: only the last four characters stay visible.
+ */
+export function describeEnvModelFallback(input: { apiKey?: string; baseUrl?: string; model?: string; provider?: string; wireApi?: string }): EnvModelFallbackView | undefined {
+  const apiKey = input.apiKey?.trim();
+  const baseUrl = input.baseUrl?.trim();
+  const model = input.model?.trim();
+  if (!apiKey || !baseUrl || !model) return undefined;
+  return {
+    provider: input.provider?.trim() || 'openai',
+    base_url: baseUrl,
+    model,
+    wire_api: input.wireApi?.trim() || 'responses',
+    api_key_hint: apiKey.length <= 8 ? '***' : `***${apiKey.slice(-4)}`,
+  };
+}
+
 export function redactSecretFromError(error: unknown): string {
   return error instanceof Error ? error.message.replace(/sk-[A-Za-z0-9_-]+/g, 'sk-***') : 'MODEL_PROVIDER_FAILED';
 }

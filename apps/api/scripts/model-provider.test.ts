@@ -40,3 +40,11 @@ test('returns provider errors for empty and failed responses', async () => {
     fetchImpl: (async () => new Response('', { status: 401 })) as typeof fetch,
   }), (error: unknown) => error instanceof ModelProviderError && error.code === 'MODEL_PROVIDER_HTTP_ERROR' && error.status === 401);
 });
+
+test('resolveModelsEndpoint strips wire suffixes on full-endpoint base URLs', async () => {
+  const { resolveModelsEndpoint } = await import('../src/model-provider.js');
+  assert.equal(resolveModelsEndpoint('https://open.bigmodel.cn/api/coding/paas/v4/chat/completions'), 'https://open.bigmodel.cn/api/coding/paas/v4/models');
+  assert.equal(resolveModelsEndpoint('https://model.example/v1/responses'), 'https://model.example/v1/models');
+  assert.equal(resolveModelsEndpoint('https://model.example/v1'), 'https://model.example/v1/models');
+  assert.equal(resolveModelsEndpoint('https://model.example/v1/models'), 'https://model.example/v1/models');
+});

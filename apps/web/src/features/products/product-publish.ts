@@ -88,7 +88,7 @@ export function inferProductSpecs(title: string, description: string, attachment
 }
 
 export function shouldPreviewOfficialSpecifications(input: Pick<ProductPublishFormValues, 'accountId' | 'title' | 'description' | 'attachments'>): boolean {
-  return Boolean(input.accountId.trim() && input.title.trim() && input.description.trim() && input.attachments.some((attachment) => Boolean(attachment.file)));
+  return Boolean(input.accountId.trim() && input.title.trim() && input.description.trim() && input.attachments.some((attachment) => Boolean(attachment.file || (typeof attachment.url === 'string' && /^https?:\/\//i.test(attachment.url)))));
 }
 
 function normalizePostageMode(value: unknown): ProductPostageMode {
@@ -107,7 +107,53 @@ export function publishMetaFromProduct(product?: ProductVM | null): ProductPubli
     postageMode: normalizePostageMode(value.postageMode),
     postageMinor: typeof value.postageMinor === 'number' ? value.postageMinor : undefined,
     location: typeof value.location === 'string' ? value.location : undefined,
-    images: Array.isArray(value.images) ? value.images.filter((item): item is ProductPublishImageMeta => Boolean(item && typeof item === 'object' && typeof (item as ProductPublishImageMeta).name === 'string' && typeof (item as ProductPublishImageMeta).mimeType === 'string')) : [],
+    images: [
+      ...(Array.isArray(value.images) ? value.images.filter((item): item is ProductPublishImageMeta => Boolean(item && typeof item === 'object' && typeof (item as ProductPublishImageMeta).name === 'string' && typeof (item as ProductPublishImageMeta).mimeType === 'string')) : []),
+      ...(Array.isArray(value.imageUrls) ? (value.imageUrls as unknown[]).filter((item): item is string => typeof item === 'string' && /^https?:\/\//i.test(item)).map((url, index) => ({ name: `image-${index + 1}.jpg`, mimeType: 'image/jpeg', url })) : []),
+    ],
+  };
+}
+
+/** 闲鱼平台标题上限：30 个字（汉字按 1 个字计）。 */
+export const XIANYU_TITLE_MAX_CHARS = 30;
+
+export function publishTitleError(title: string): string | undefined {
+  const length = Array.from(title.trim()).length;
+  return length > XIANYU_TITLE_MAX_CHARS ? `闲鱼标题最多 ${XIANYU_TITLE_MAX_CHARS} 个字，当前 ${length} 个字，请精简后再发布。` : undefined;
+}
+
+/** 把草稿里保存的 base64 图片物化成真实 File：发布校验、官方分类/规格预览和
+ *  上传表单都以 File 为准，恢复出来的图片若不带 File 会被当成"没有图"。 */
+export function fileFromDataUrl(attachment: PublishAttachment): File | undefined {
+  if (!attachment.dataUrl) return undefined;
+  const comma = attachment.dataUrl.indexOf(',');
+  if (comma < 0) return undefined;
+  const mime = attachment.dataUrl.slice(5, comma).split(';')[0] || attachment.mimeType || 'image/jpeg';
+  try {
+    const binary = atob(attachment.dataUrl.slice(comma + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return new File([bytes], attachment.name || 'image.jpg', { type: mime });
+  } catch {
+    return undefined;
+  }
+}
+
+/** 发布确认弹层的文案：已关联闲鱼商品时明确说明是“更新原商品、商品 ID 不变”，否则是“新建”。 */
+export function publishConfirmationCopy(linkedItemId: string, input: { priceYuan: string; location: string }): { title: string; body: string; confirm: string } {
+  const price = `价格 ¥${input.priceYuan || '0'}`;
+  const location = `所在地 ${input.location.trim() || '未设置'}`;
+  if (linkedItemId) {
+    return {
+      title: '确认更新闲鱼原商品？',
+      body: `将更新闲鱼上的原商品 ${linkedItemId}，商品 ID 不变，不会在闲鱼上新建商品。${price}，${location}。`,
+      confirm: '确认更新原商品',
+    };
+  }
+  return {
+    title: '确认发布到闲鱼？',
+    body: `将使用当前账号发布 1 个商品，${price}，库存按闲鱼官方逻辑处理，${location}。确认后会进入服务端发布队列。`,
+    confirm: '确认发布',
   };
 }
 
@@ -125,10 +171,23 @@ export function createInitialProductPublishValues(accountId?: string, product?: 
     postageMode: normalizePostageMode(meta.postageMode),
     postageYuan: formatYuan(meta.postageMinor),
     location: meta.location ?? '',
-    attachments: [],
+    attachments: (meta.images ?? []).flatMap((image, index) => {
+      if (typeof image.dataUrl === 'string' && image.dataUrl.startsWith('data:')) {
+        const attachment: PublishAttachment = { ...image, id: `restored-${index}-${image.name}`, url: image.dataUrl };
+        const file = fileFromDataUrl(attachment);
+        return [file ? { ...attachment, file } : attachment];
+      }
+      // 重新上架：系统发布的商品图片以闲鱼 CDN URL 保存，直接作为附件恢复（发布时由服务端代为下载）。
+      if (typeof image.url === 'string' && /^https?:\/\//i.test(image.url)) {
+        return [{ ...image, id: `restored-url-${index}-${image.name}`, url: image.url }];
+      }
+      return [];
+    }),
   };
 }
 
 export function serializeAttachments(attachments: PublishAttachment[]): ProductPublishImageMeta[] {
-  return attachments.map(({ id: _id, url: _url, file: _file, ...meta }) => meta);
+  // dataUrl 附件：url 是同一个 base64，剥离避免成倍膨胀；
+  // CDN URL 附件（重新上架场景）：url 必须保留，否则保存草稿后图片丢失。
+  return attachments.map(({ id: _id, file: _file, url, ...meta }) => (meta.dataUrl || !url || !/^https?:\/\//i.test(url)) ? meta : { ...meta, url });
 }

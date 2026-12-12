@@ -13,6 +13,10 @@ describe('account presentation', () => {
     expect(html).toContain('逐星智能'); expect(html).toContain('部分功能异常'); expect(html).toContain('消息已连接');
     expect(html).toContain('最近消息操作未成功。'); expect(html).not.toContain('账号上下文');
   });
+  it('explains the item-detail degraded source in plain Chinese', async () => {
+    const account = (await createMockAccountsApi().list()).items[0];
+    expect(accountStatusDescription({ ...account, status: 'degraded' as const, degradedSource: 'mtop.taobao.idle.pc.detail' })).toBe('商品详情读取出现异常，重新同步成功后会自动恢复。');
+  });
   it.each(['future-sensitive-source', '__proto__', 'toString'])('does not render unknown diagnostic source %s', async source => {
     const account = (await createMockAccountsApi().list()).items[0];
     expect(accountStatusDescription({ ...account, status: 'degraded', degradedSource: source })).toBe('最近账号操作异常，具体原因未记录。');

@@ -14,6 +14,9 @@ export function accountStatusDescription(account: AccountVM): string {
       im: '最近消息操作未成功。', im_listener: '消息监听出现异常。',
       'mtop.taobao.idlemessage.pc.login.token': '消息授权请求未成功。',
       'mtop.taobao.idle.web.xyh.item.list': '商品读取出现异常。',
+      'mtop.taobao.idle.pc.detail': '商品详情读取出现异常，重新同步成功后会自动恢复。',
+      'mtop.idle.pc.idleitem.publish': '闲鱼拒绝了最近的商品发布请求，可在商品管理重新发布。',
+      'mtop.idle.pc.idleitem.edit': '闲鱼拒绝了最近的商品更新请求，可在商品管理重新发布。',
       'mtop.taobao.idle.web.trade.bought.list': '订单读取出现异常。',
     };
     const source = account.degradedSource ?? '';

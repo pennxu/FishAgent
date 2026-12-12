@@ -72,10 +72,10 @@ describe('CouponBatchTable', () => {
     }));
 
     expect(html).toContain('<span class="coupons-muted coupons-row-number">88</span>');
-    expect(html).toContain('<span>名称</span><span>类型</span><span>内容预览</span><span>备注信息</span>');
-    expect(html).toContain('<span class="coupons-note" title="备注内容">备注内容</span>');
+    expect(html).toContain('<span>名称</span><span>类型</span><span>内容预览</span><span>状态 / 发货</span>');
+    expect(html).toContain('<small class="coupons-title-remark" title="备注内容">备注内容</small>');
     expect(html).toContain('<span class="coupons-preview-cell" title="正文预览">正文预览</span>');
-    expect(html).toContain('<div class="coupons-title"><strong title="资料包">资料包</strong></div>');
+    expect(html).toContain('<div class="coupons-title"><strong title="资料包">资料包</strong><small class="coupons-title-remark" title="备注内容">备注内容</small></div>');
     expect(html).not.toContain('对接信息');
     expect(html).not.toContain('库存 2');
     expect(html).not.toContain('查看明细');

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { verificationSocketUrl } from './api';
 import { panelVisible, terminal, type VerificationFrame, type VerificationSession } from './model';
 import { useVerification } from './VerificationProvider';
+import { safeRandomUUID } from "../../shared/random-id";
 
 export function useVerificationStream(session: VerificationSession, image: RefObject<HTMLImageElement | null>, surface: RefObject<HTMLDivElement | null>) {
   const context = useVerification();
@@ -120,7 +121,7 @@ export function useVerificationStream(session: VerificationSession, image: RefOb
     const current = latest.current;
     if (current.state !== 'human_active' || current.controller?.clientId !== context.clientId) return false;
     const sequence = context.nextSequence(session.id);
-    socket.current.send(JSON.stringify({ type: 'pointer', commandId: crypto.randomUUID(), controlEpoch: current.controlEpoch,
+    socket.current.send(JSON.stringify({ type: 'pointer', commandId: safeRandomUUID(), controlEpoch: current.controlEpoch,
       frameId: frame.frameId, streamEpoch: frame.streamEpoch, geometryRevision: frame.geometryRevision, sequence, action, x, y }));
     return true;
   }, [context, frame, session.id, image]);

@@ -172,6 +172,35 @@ describe('products canonical API adapter', () => {
     expect(JSON.parse(String(form.get('location')))).toEqual({ poiName: '深圳湾公园', poiId: 'B0FFFRDS71', aoiId: 'B0FFFRDS71', addressType: 5, cainiaoDivision: '440305' });
   });
 
+  it('sends the explicit create mode and product id when a linked product is republished as a new item', async () => {
+    let form: FormData | undefined;
+    const api = createProductsApi({
+      async get<T>() { return { success: true, data: { items: [], total: 0, page: 1, pageSize: 20, totalPages: 1 } } as T; },
+      async post<T>(_path: string, body?: unknown) {
+        form = body as FormData;
+        return { success: true, data: { product: { id: 'local-1', accountId: 'account-1', title: '裙子', status: 'published', configVersion: 1, externalProductRef: 'item-new' }, mode: 'created', itemId: 'item-new', itemUrl: 'https://www.goofish.com/item?id=item-new', category: { catId: 'c', catName: 'c', channelCatId: 'c' }, postageMode: 'free', imageUrls: [], replay: { source: 'test', steps: [] } } } as T;
+      },
+    });
+    const file = new File(['image'], 'dress.png', { type: 'image/png' });
+    const result = await api.publishProduct({ accountId: 'account-1', productId: 'local-1', publishMode: 'create', title: '裙子', description: '九成新', priceMinor: 20000, postageMode: 'free', attachments: [{ id: 'a1', url: 'blob:a1', name: file.name, mimeType: file.type, file }] });
+    expect(form?.get('productId')).toBe('local-1');
+    expect(form?.get('publishMode')).toBe('create');
+    expect(result.mode).toBe('created');
+  });
+
+  it('omits publishMode by default so a linked product is updated instead of duplicated', async () => {
+    let form: FormData | undefined;
+    const api = createProductsApi({
+      async get<T>() { return { success: true, data: { items: [], total: 0, page: 1, pageSize: 20, totalPages: 1 } } as T; },
+      async post<T>(_path: string, body?: unknown) { form = body as FormData; return { success: true, data: { product: { id: 'local-1', accountId: 'account-1', title: '裙子', status: 'published', configVersion: 1, externalProductRef: 'item-1' }, mode: 'updated', itemId: 'item-1', itemUrl: 'https://www.goofish.com/item?id=item-1', category: { catId: 'c', catName: 'c', channelCatId: 'c' }, postageMode: 'free', imageUrls: [], replay: { source: 'test', steps: [] } } } as T; },
+    });
+    const file = new File(['image'], 'dress.png', { type: 'image/png' });
+    const result = await api.publishProduct({ accountId: 'account-1', productId: 'local-1', title: '裙子', description: '九成新', priceMinor: 20000, postageMode: 'free', attachments: [{ id: 'a1', url: 'blob:a1', name: file.name, mimeType: file.type, file }] });
+    expect(form?.get('productId')).toBe('local-1');
+    expect(form?.get('publishMode')).toBeNull();
+    expect(result.mode).toBe('updated');
+  });
+
   it('routes description optimization through the configured provider endpoint', async () => {
     const calls: string[] = [];
     const api = createProductsApi({
